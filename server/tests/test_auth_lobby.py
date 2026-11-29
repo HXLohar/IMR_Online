@@ -73,6 +73,7 @@ def test_practice_mode_and_internal_test_room():
         lobby = Lobby(send, broadcast)
         test_room = lobby.rooms['63549000']
         assert test_room.visibility == 'private'
+        assert test_room.overtime is False
         assert [seat.username for seat in test_room.seats] == ['', 'Bot_A', 'Bot_B', '']
         assert all(seat.is_bot for seat in test_room.seats[1:3])
         assert all(not seat.is_bot for seat in (test_room.seats[0], test_room.seats[3]))

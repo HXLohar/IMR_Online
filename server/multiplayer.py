@@ -337,7 +337,8 @@ class Lobby:
         existing = self.rooms.get(TEST_ROOM_ID)
         if existing is not None:
             return existing
-        room = Room(TEST_ROOM_ID, None, 'Internal test', 1, 'private', TEST_ROOM_ID)
+        room = Room(TEST_ROOM_ID, None, 'Internal test', 1, 'private', TEST_ROOM_ID,
+                    overtime=False)
         room.seats[1] = Seat(username='Bot_A', bot='efficiency')
         room.seats[2] = Seat(username='Bot_B', bot='efficiency')
         self.rooms[TEST_ROOM_ID] = room
