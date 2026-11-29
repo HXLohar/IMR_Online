@@ -505,6 +505,15 @@
     }
     .room-table-panel .seat-card select { margin: 0; }
     .room-settings-panel { display: grid; align-content: start; gap: 14px; }
+    .overtime-indicator { max-width: 52vw; color: #f1d58a; font-size: 12px; font-weight: 700; text-align: center; }
+    .fan-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 14px; }
+    .fan-entry { display: grid; align-content: center; justify-items: center; gap: 8px; min-height: 120px; padding: 12px; border: 2px solid #526457; background: rgba(255,255,255,.04); text-align: center; }
+    .fan-entry.has-regular-wins { border-color: #d1aa47; }
+    .fan-entry.overtime-only { border-color: #bac5cf; }
+    .fan-count { font-size: 30px; font-weight: 700; }
+    .fan-count-breakdown { color: #b8c8bd; font-size: 12px; font-style: italic; }
+    dialog.profile-section { width: min(900px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 22px; color: #f0f0f0; background: #10251b; border: 1px solid #526457; border-radius: 10px; }
+    dialog.profile-section::backdrop { background: rgba(0,0,0,.68); }
     .room-actions { display: grid; gap: 9px; }
     .profile-section { margin-top: 18px; }
     .profile-section-header { display: flex; align-items: start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
@@ -527,6 +536,7 @@
       .shell-screen { padding: 22px 12px 36px; }
       .lobby-layout, .room-layout { grid-template-columns: 1fr; }
       .room-settings-panel { order: -1; }
+        .overtime-indicator { max-width: 44vw; }
       .profile-section .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     @media (max-width: 480px) {
@@ -981,6 +991,7 @@
         <div class="shell-user">
           <span id="lobby-user"></span>
           <button id="profile-btn" class="ghost-action" aria-controls="profile-box" aria-expanded="false" data-i18n="common.profile">個人資料</button>
+          <button id="fans-btn" class="ghost-action" aria-controls="fans-box" aria-expanded="false" data-i18n="common.fans">番種表</button>
           <button id="logout-btn" class="danger-action" data-i18n="common.logout">登出</button>
         </div>
       </div>
@@ -1042,6 +1053,7 @@
           <article class="shell-panel practice-panel">
             <h2 data-i18n="lobby.practice.title">練習模式</h2>
             <p class="panel-description" data-i18n="lobby.practice.description">和三位自動摸打的機器人對戰，不計入正式戰績。</p>
+            <div class="form-field"><label for="practice-overtime" data-i18n="lobby.overtimeLabel">對局規則</label><select id="practice-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select></div>
             <button id="practice-btn" class="ghost-action" data-i18n="lobby.practice.start">開始練習</button>
           </article>
           <article class="shell-panel room-list-panel">
@@ -1087,6 +1099,10 @@
       </section>
       <div id="lobby-error" role="alert" aria-live="polite"></div>
     </section>
+    <dialog id="fans-box" class="shell-panel profile-section" aria-labelledby="fans-dialog-title">
+      <div class="profile-section-header"><h2 id="fans-dialog-title" data-i18n="fans.title">番種表</h2><button id="fans-close" class="ghost-action" data-i18n="common.close">關閉</button></div>
+      <div id="fans-content" class="fan-list"></div>
+    </dialog>
     <section id="room-screen" class="screen shell-screen" style="display:none">
       <div class="shell-heading">
         <p class="shell-kicker">IMR ONLINE</p>
@@ -1107,6 +1123,8 @@
           <div class="form-field">
             <label for="config-length" data-i18n="lobby.lengthLabel">牌局長度</label>
             <select id="config-length"><option value="1" data-i18n="common.oneHand">1 局</option><option value="4" data-i18n="common.oneRound">1 圈（4 局）</option><option value="8" data-i18n="common.twoRounds">2 圈（8 局）</option></select>
+            </div>
+            <div class="form-field"><label for="config-overtime" data-i18n="lobby.overtimeLabel">對局規則</label><select id="config-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select>
           </div>
           <div class="room-actions">
             <button id="start-room-btn" class="primary-action" data-i18n="common.start">開始</button>
@@ -1123,6 +1141,7 @@
         <div class="battle-meta">
           <span id="round-label"></span>
           <span id="wall-counter" data-i18n="board.wall">牌牆：--</span>
+          <span id="overtime-indicator" class="overtime-indicator" hidden></span>
         </div>
         <div class="battle-actions">
           <button id="wait-info-toggle" class="board-action wait-info-toggle" data-i18n-aria-label="board.waitInfoToggle" aria-controls="wait-info-panel" aria-expanded="false" hidden>?</button>

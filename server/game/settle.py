@@ -3,7 +3,7 @@ Hand/draw settlement — pure functions.
 
 Implements:
   - Win-threshold check (起和門檻) per spec §5.
-  - Payment calculation (ron = loser pays 3×; tsumo = each pays 1×; declared wait +100).
+  - Payment calculation (ron = loser pays the hand multiplier; tsumo = each pays 1×).
   - Rang_guo penalty at exhaustive draw (让过賠付).
 
 Accidental/circumstantial fans excluded from threshold check:
@@ -31,6 +31,8 @@ class WinnerInfo:
     from_seat: int | None   # None for tsumo
     scoring: ScoringResult
     final_score: int        # after declared-wait bonus, before payments
+    payment_multiplier: int = 3
+    active_seats: list[int] | None = None
 
 
 @dataclass
@@ -38,6 +40,8 @@ class SettleResult:
     winners: list[WinnerInfo]
     payments: dict[int, int]   # seat -> delta (positive = receive, negative = pay)
     is_exhaustive: bool = False
+    draw_payments: dict[int, int] | None = None
+    tenpai_seats: list[int] | None = None
 
 
 def _threshold_score(sr: ScoringResult) -> int:
@@ -102,6 +106,8 @@ def settle_wins(
     player_declared_wait: dict[int, bool] | None = None,
     flags_extra: dict[int, WinFlags] | None = None,  # per-seat flags (after_quad, last_tile, etc.)
     num_players: int = 4,
+    payment_multiplier: int = 3,
+    active_seats: list[int] | None = None,
 ) -> SettleResult:
     """
     Compute payments for one or more winners (一炮多響 supported).
@@ -111,6 +117,8 @@ def settle_wins(
     flags_extra = flags_extra or {}
     if player_declared_wait is None:
         player_declared_wait = {}
+    if active_seats is None:
+        active_seats = list(range(num_players))
 
     for seat, winning_tile, win_type, from_seat_val in winners_data:
         hand = player_hands[seat]
@@ -136,8 +144,6 @@ def settle_wins(
             continue  # threshold not met
 
         final_score = sr.total_score
-        if declared_wait:
-            final_score += 100
 
         from_seat = None if from_seat_val < 0 else from_seat_val
 
@@ -147,15 +153,17 @@ def settle_wins(
             from_seat=from_seat,
             scoring=sr,
             final_score=final_score,
+            payment_multiplier=payment_multiplier,
+            active_seats=list(active_seats),
         ))
 
         # Payments
         if win_type == 'ron':
             payer = from_seat
-            payments[payer] -= final_score * 3
-            payments[seat] += final_score * 3
+            payments[payer] -= final_score * payment_multiplier
+            payments[seat] += final_score * payment_multiplier
         else:  # tsumo
-            for other in range(num_players):
+            for other in active_seats:
                 if other != seat:
                     payments[other] -= final_score
                     payments[seat] += final_score
@@ -182,6 +190,8 @@ def settle_exhaustive_draw(
     player_hands: dict[int, list[Tile]],
     player_calls: dict[int, list[Call]],
     num_players: int = 4,
+    active_seats: list[int] | None = None,
+    scale_penalty_two_thirds: bool = False,
 ) -> SettleResult:
     """
     Exhaustive draw (荒牌) settlement:
@@ -190,16 +200,18 @@ def settle_exhaustive_draw(
       tenpai players (split equally).
     """
     payments: dict[int, int] = {s: 0 for s in range(num_players)}
+    if active_seats is None:
+        active_seats = list(range(num_players))
 
     tenpai_seats = [
-        s for s in range(num_players)
+        s for s in active_seats
         if waits(player_hands[s], player_calls[s])
     ]
 
     if not tenpai_seats:
         return SettleResult(winners=[], payments=payments, is_exhaustive=True)
 
-    for seat in range(num_players):
+    for seat in active_seats:
         pc = player_pass_count.get(seat, 0)
         if pc == 0:
             continue
@@ -209,6 +221,8 @@ def settle_exhaustive_draw(
         cp = min(player_straight_triplet_count.get(seat, 0), 2)
         penalty_key = (min(pc, 2), cp)
         penalty = _RANGGUO_PENALTY.get(penalty_key, 0)
+        if scale_penalty_two_thirds:
+            penalty = penalty * 2 // 3
 
         if penalty == 0:
             continue

@@ -62,6 +62,7 @@ class SetRoomConfigMsg(ProtocolMessage):
     type: Literal['set_room_config'] = 'set_room_config'
     length: MatchLength = 1
     bots: dict[str, BotType | None] = Field(default_factory=dict)
+    overtime: bool | None = None
 
 
 class StartRoomMsg(ProtocolMessage):
@@ -80,6 +81,7 @@ class QueueLeaveMsg(ProtocolMessage):
 
 class PracticeStartMsg(ProtocolMessage):
     type: Literal['practice_start'] = 'practice_start'
+    overtime: bool = True
 
 
 class LeaveRoomMsg(ProtocolMessage):

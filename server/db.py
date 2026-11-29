@@ -11,6 +11,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from progression import (DAILY_WIN_BONUSES, FIRST_FAN_MULTIPLIERS,
+                         fan_level, level_progress, win_exp)
+
 DB_PATH = Path(os.getenv('IMR_DB_PATH', Path(__file__).with_name('imr.sqlite3')))
 
 
@@ -34,7 +37,9 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL COLLATE NOCASE UNIQUE,
             password_hash TEXT NOT NULL,
-            created_at REAL NOT NULL
+            created_at REAL NOT NULL,
+            total_exp INTEGER NOT NULL DEFAULT 0,
+            rating_tenths INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash TEXT PRIMARY KEY,
@@ -56,6 +61,9 @@ def init_db() -> None:
             seat INTEGER NOT NULL,
             score INTEGER NOT NULL,
             rank INTEGER NOT NULL,
+            rating_before_tenths INTEGER,
+            rating_delta_tenths INTEGER,
+            rating_after_tenths INTEGER,
             PRIMARY KEY (match_id, user_id)
         );
         CREATE INDEX IF NOT EXISTS idx_match_players_user ON match_players(user_id);
@@ -79,7 +87,93 @@ def init_db() -> None:
             created_at REAL NOT NULL,
             finished_at REAL
         );
+        CREATE TABLE IF NOT EXISTS exp_awarded_hands (
+            match_id TEXT NOT NULL,
+            hand_no INTEGER NOT NULL,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            award_day TEXT NOT NULL,
+            PRIMARY KEY (match_id, hand_no, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_exp_awarded_day
+            ON exp_awarded_hands(user_id, award_day);
+        CREATE TABLE IF NOT EXISTS first_won_fans (
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            fan_id INTEGER NOT NULL,
+            PRIMARY KEY (user_id, fan_id)
+        );
+        CREATE TABLE IF NOT EXISTS fan_win_counts (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            fan_id INTEGER NOT NULL,
+            win_count INTEGER NOT NULL,
+            overtime_win_count INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, fan_id)
+        );
+        CREATE TABLE IF NOT EXISTS data_migrations (
+            id TEXT PRIMARY KEY
+        );
         ''')
+        if 'total_exp' not in {row['name'] for row in conn.execute('PRAGMA table_info(users)')}:
+            conn.execute('ALTER TABLE users ADD COLUMN total_exp INTEGER NOT NULL DEFAULT 0')
+        if 'rating_tenths' not in {row['name'] for row in conn.execute('PRAGMA table_info(users)')}:
+            conn.execute('ALTER TABLE users ADD COLUMN rating_tenths INTEGER NOT NULL DEFAULT 0')
+        player_columns = {row['name'] for row in conn.execute('PRAGMA table_info(match_players)')}
+        for column in ('rating_before_tenths', 'rating_delta_tenths', 'rating_after_tenths'):
+            if column not in player_columns:
+                conn.execute(f'ALTER TABLE match_players ADD COLUMN {column} INTEGER')
+        if not conn.execute("SELECT 1 FROM data_migrations WHERE id='fan_win_counts_v1'").fetchone():
+            import json
+            counts: dict[tuple[int, int], int] = {}
+            for row in conn.execute('''
+                SELECT mp.user_id, mp.seat, m.replay_json
+                FROM match_players mp JOIN matches m ON m.id = mp.match_id
+            '''):
+                for event in json.loads(row['replay_json']):
+                    message = event.get('message', {})
+                    if event.get('scope') != 'all' or message.get('type') != 'hand_result':
+                        continue
+                    for winner in message.get('winners', []):
+                        if winner.get('seat') == row['seat']:
+                            for fan in winner.get('fans', []):
+                                key = (row['user_id'], fan['id'])
+                                counts[key] = counts.get(key, 0) + 1
+            conn.executemany('INSERT INTO fan_win_counts (user_id, fan_id, win_count) VALUES (?, ?, ?)',
+                             [(user_id, fan_id, count) for (user_id, fan_id), count in counts.items()])
+            conn.execute("INSERT INTO data_migrations VALUES ('fan_win_counts_v1')")
+        fan_count_columns = {row['name'] for row in conn.execute('PRAGMA table_info(fan_win_counts)')}
+        if 'overtime_win_count' not in fan_count_columns:
+            conn.execute('ALTER TABLE fan_win_counts ADD COLUMN overtime_win_count INTEGER NOT NULL DEFAULT 0')
+
+
+def award_win(match_id: str, hand_no: int, user_id: int, winner: dict) -> int:
+    """Grant one eligible winning hand, including first-fan and daily bonuses."""
+    day = time.strftime('%Y-%m-%d', time.gmtime())
+    with _connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        previous = conn.execute('SELECT COUNT(*) FROM exp_awarded_hands WHERE user_id=? AND award_day=?',
+                                (user_id, day)).fetchone()[0]
+        inserted = conn.execute('INSERT OR IGNORE INTO exp_awarded_hands VALUES (?, ?, ?, ?)',
+                                (match_id, hand_no, user_id, day))
+        if not inserted.rowcount:
+            return 0
+        earned = win_exp(winner['final_score'], winner['win_type'] == 'tsumo', winner['mangan'],
+                         payment_multiplier=2 if winner.get('overtime') else 3)
+        if previous < len(DAILY_WIN_BONUSES):
+            earned += DAILY_WIN_BONUSES[previous]
+        for fan in winner['fans']:
+            overtime = 1 if winner.get('overtime') else 0
+            conn.execute('''INSERT INTO fan_win_counts (user_id, fan_id, win_count, overtime_win_count)
+                            VALUES (?, ?, 1, ?)
+                            ON CONFLICT(user_id, fan_id) DO UPDATE SET
+                                win_count = fan_win_counts.win_count + 1,
+                                overtime_win_count = fan_win_counts.overtime_win_count + excluded.overtime_win_count''',
+                         (user_id, fan['id'], overtime))
+            first = conn.execute('INSERT OR IGNORE INTO first_won_fans VALUES (?, ?)',
+                                 (user_id, fan['id']))
+            if first.rowcount:
+                level = fan_level(fan['base_value'])
+                earned += fan['base_value'] * FIRST_FAN_MULTIPLIERS[level - 1]
+        conn.execute('UPDATE users SET total_exp = total_exp + ? WHERE id = ?', (earned, user_id))
+    return earned
 
 
 def _password_hash(password: str) -> str:
@@ -144,31 +238,67 @@ def user_from_session(token: str | None) -> dict | None:
     return dict(row) if row else None
 
 
-def save_match(match_id: str, mode: str, length: int, replay: list[dict], results: list[dict], players: list[dict]) -> None:
-    import json
+def ratings_for_users(user_ids: list[int]) -> dict[int, int]:
+    if not user_ids:
+        return {}
     with _connect() as conn:
-        conn.execute('INSERT OR REPLACE INTO matches VALUES (?, ?, ?, ?, ?, ?, ?)',
+        placeholders = ','.join('?' for _ in user_ids)
+        rows = conn.execute(f'SELECT id, rating_tenths FROM users WHERE id IN ({placeholders})', user_ids)
+        found = {row['id']: row['rating_tenths'] for row in rows}
+    return {user_id: found.get(user_id, 0) for user_id in user_ids}
+
+
+def save_match(match_id: str, mode: str, length: int, replay: list[dict], results: list[dict],
+               players: list[dict], rating_changes: dict[int, dict] | None = None) -> bool:
+    import json
+    rating_changes = rating_changes or {}
+    with _connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if conn.execute('SELECT 1 FROM matches WHERE id=?', (match_id,)).fetchone():
+            return False
+        conn.execute('INSERT INTO matches VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (match_id, mode, length, time.time(), time.time(), json.dumps(replay), json.dumps(results)))
         conn.executemany(
-            'INSERT OR REPLACE INTO match_players(match_id, user_id, seat, score, rank) VALUES (?, ?, ?, ?, ?)',
-            [(match_id, p['user_id'], p['seat'], p['score'], p['rank']) for p in players],
+            '''INSERT INTO match_players(match_id, user_id, seat, score, rank,
+               rating_before_tenths, rating_delta_tenths, rating_after_tenths)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+            [(match_id, p['user_id'], p['seat'], p['score'], p['rank'],
+              rating_changes[p['user_id']]['before_tenths'] if p['user_id'] in rating_changes else None,
+              rating_changes[p['user_id']]['delta_tenths'] if p['user_id'] in rating_changes else None,
+              rating_changes[p['user_id']]['after_tenths'] if p['user_id'] in rating_changes else None)
+             for p in players],
         )
+        for user_id, change in rating_changes.items():
+            updated = conn.execute('UPDATE users SET rating_tenths=? WHERE id=? AND rating_tenths=?',
+                                   (change['after_tenths'], user_id, change['before_tenths']))
+            if updated.rowcount != 1:
+                raise ValueError('Rating changed during match')
+    return True
 
 
 def profile(user_id: int) -> dict:
     with _connect() as conn:
+        user = conn.execute('SELECT total_exp, rating_tenths FROM users WHERE id=?', (user_id,)).fetchone()
+        exp = user['total_exp']
         rows = conn.execute('''
-            SELECT mp.score, mp.rank, m.id, m.mode, m.length, m.finished_at
+            SELECT mp.score, mp.rank, mp.rating_delta_tenths, m.id, m.mode, m.length, m.finished_at
             FROM match_players mp JOIN matches m ON m.id = mp.match_id
             WHERE mp.user_id = ? AND m.mode = 'matchmaking' ORDER BY m.finished_at DESC
         ''', (user_id,)).fetchall()
-    games = len(rows)
+        test_games = conn.execute('''
+            SELECT COUNT(*) FROM match_players mp JOIN matches m ON m.id = mp.match_id
+            WHERE mp.user_id = ? AND m.mode IN ('test', 'room', 'test_room')
+        ''', (user_id,)).fetchone()[0]
+    ranked_games = len(rows)
+    games = ranked_games + test_games
     wins = sum(1 for r in rows if r['rank'] == 1 and sum(1 for x in rows if x['id'] == r['id'] and x['rank'] == 1) == 1)
     draws = sum(1 for r in rows if r['rank'] == 1 and sum(1 for x in rows if x['id'] == r['id'] and x['rank'] == 1) > 1)
     return {
-        'games': games, 'wins': wins, 'draws': draws, 'losses': games - wins - draws,
-        'win_rate': round(wins / games, 4) if games else 0,
-        'average_score': round(sum(r['score'] for r in rows) / games, 2) if games else 0,
+        **level_progress(exp),
+        'rating': user['rating_tenths'] / 10,
+        'games': games, 'wins': wins, 'draws': draws, 'losses': ranked_games - wins - draws,
+        'win_rate': round(wins / ranked_games, 4) if ranked_games else 0,
+        'average_score': round(sum(r['score'] for r in rows) / ranked_games, 2) if ranked_games else 0,
         'recent': [dict(r) for r in rows[:20]],
     }
 
@@ -176,18 +306,63 @@ def profile(user_id: int) -> dict:
 def replay_for_user(match_id: str, user_id: int) -> dict | None:
     import json
     with _connect() as conn:
-        allowed = conn.execute('SELECT 1 FROM match_players WHERE match_id = ? AND user_id = ?', (match_id, user_id)).fetchone()
+        allowed = conn.execute('''SELECT rating_before_tenths, rating_delta_tenths, rating_after_tenths
+                                  FROM match_players WHERE match_id = ? AND user_id = ?''', (match_id, user_id)).fetchone()
         row = conn.execute('SELECT * FROM matches WHERE id = ?', (match_id,)).fetchone()
     if not allowed or not row:
         return None
-    return {**dict(row), 'replay': json.loads(row['replay_json']), 'results': json.loads(row['results_json'])}
+    return {**dict(row), **dict(allowed), 'replay': json.loads(row['replay_json']),
+            'results': json.loads(row['results_json'])}
 
 
 def replays_for_user(user_id: int) -> list[dict]:
     with _connect() as conn:
         rows = conn.execute('''
-            SELECT m.id, m.mode, m.length, m.finished_at, mp.score, mp.rank
+            SELECT m.id, m.mode, m.length, m.finished_at, mp.score, mp.rank,
+                   mp.rating_before_tenths, mp.rating_delta_tenths, mp.rating_after_tenths
             FROM match_players mp JOIN matches m ON m.id = mp.match_id
-            WHERE mp.user_id = ? ORDER BY m.finished_at DESC LIMIT 50
+            WHERE mp.user_id = ? AND m.mode != 'test' ORDER BY m.finished_at DESC LIMIT 50
         ''', (user_id,)).fetchall()
     return [dict(row) for row in rows]
+
+
+def fan_catalog_stats(user_id: int, fan_levels: dict[int, int]) -> dict:
+    level_fans: dict[int, set[int]] = {}
+    for fan_id, level in fan_levels.items():
+        level_fans.setdefault(level, set()).add(fan_id)
+    with _connect() as conn:
+        player_count = conn.execute('SELECT COUNT(*) FROM users').fetchone()[0]
+        rows = conn.execute('''SELECT user_id, fan_id, win_count, overtime_win_count
+                               FROM fan_win_counts WHERE win_count > 0''').fetchall()
+    counts: dict[int, int] = {}
+    overtime_counts: dict[int, int] = {}
+    fan_players: dict[int, int] = {}
+    level_players: dict[int, set[int]] = {}
+    user_level_fans: dict[tuple[int, int], set[int]] = {}
+    for row in rows:
+        fan_id, player_id = row['fan_id'], row['user_id']
+        level = fan_levels.get(fan_id)
+        if level is None:
+            continue
+        if player_id == user_id:
+            counts[fan_id] = row['win_count']
+            overtime_counts[fan_id] = row['overtime_win_count']
+        fan_players[fan_id] = fan_players.get(fan_id, 0) + 1
+        level_players.setdefault(level, set()).add(player_id)
+        user_level_fans.setdefault((level, player_id), set()).add(fan_id)
+    return {
+        'player_count': player_count,
+        'counts': counts,
+        'overtime_counts': overtime_counts,
+        'regular_counts': {fan_id: count - overtime_counts.get(fan_id, 0)
+                           for fan_id, count in counts.items()},
+        'fan_players': fan_players,
+        'level_stats': {
+            level: {
+                'some': len(level_players.get(level, set())),
+                'all': sum(fans <= user_level_fans.get((level, player_id), set())
+                           for player_id in level_players.get(level, set())),
+            }
+            for level, fans in level_fans.items()
+        },
+    }

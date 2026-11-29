@@ -75,6 +75,7 @@ def resolve_claims(
     from_seat: int,
     claims: dict[int, dict],   # seat -> {'claim': str, ...}
     num_players: int = 4,
+    active_seats: list[int] | None = None,
 ) -> ClaimResolution:
     """
     Resolve competing claims according to IMR priority:
@@ -104,8 +105,13 @@ def resolve_claims(
             best_action = action
         elif p == best_prio:
             # Tie-break: closer to from_seat (circular)
-            dist_new = (seat - from_seat) % num_players
-            dist_cur = (best_seat - from_seat) % num_players
+            if active_seats is None:
+                dist_new = (seat - from_seat) % num_players
+                dist_cur = (best_seat - from_seat) % num_players
+            else:
+                order = sorted(active_seats, key=lambda candidate: (candidate - from_seat) % num_players)
+                dist_new = order.index(seat)
+                dist_cur = order.index(best_seat)
             if dist_new < dist_cur:
                 best_seat = seat
                 best_action = action
@@ -126,6 +132,8 @@ class GameState:
         seed: int | None = None,
         hand_complete_fn: Callable[[dict], Awaitable[None]] | None = None,
         timeout_fn: Callable[[str, int], Awaitable[None]] | None = None,
+        achievement_fn: Callable[[int, list[str]], Awaitable[None]] | None = None,
+        overtime_enabled: bool = True,
     ):
         self.players = players
         self.num_players = len(players)
@@ -135,6 +143,8 @@ class GameState:
         self._wall_order: list[int] | None = None
         self.hand_complete_fn = hand_complete_fn
         self.timeout_fn = timeout_fn
+        self.achievement_fn = achievement_fn
+        self.overtime_enabled = overtime_enabled
 
         self.state = FSMState.WAITING
         self.wall: Wall | None = None
@@ -163,7 +173,18 @@ class GameState:
         self._opening_wait: dict[int, bool] = {}
         self._draw_count = 0
         self._pending_robbing_quad = False
+        self._pending_upgraded_quad: tuple[int, Tile] | None = None
         self._called_river_tiles: dict[int, list[int]] = {}
+        self.overtime_active = False
+        self.active_seats = set(range(self.num_players))
+        self._overtime_result = None
+
+    def _next_active_seat(self, seat: int) -> int:
+        for offset in range(1, self.num_players + 1):
+            candidate = (seat + offset) % self.num_players
+            if candidate in self.active_seats:
+                return candidate
+        raise RuntimeError('No active seats remain')
 
     def _cancel_timeout(self) -> None:
         task = self._timeout_task
@@ -213,7 +234,8 @@ class GameState:
             for offset in range(1, self.num_players):
                 candidate = (self._pending_from_seat + offset) % self.num_players
                 options = self._claim_options.get(candidate, [])
-                if (candidate not in self._claims and any(option != 'skip' for option in options)
+                if (candidate in self.active_seats and candidate not in self._claims
+                        and any(option != 'skip' for option in options)
                         and self.time_cards_remaining[candidate] > 0):
                     pending_seat = candidate
                     break
@@ -221,7 +243,7 @@ class GameState:
                 return
             self._cancel_timeout()
             await self.broadcast({'type': 'claim_timeout', 'window_id': serial})
-            for seat in range(self.num_players):
+            for seat in self.active_seats:
                 if seat != self._pending_from_seat and seat not in self._claims:
                     self._claims[seat] = {'claim': 'skip'}
                     self._claims_received += 1
@@ -288,11 +310,11 @@ class GameState:
         """Called when a player submits a claim during AWAIT_CLAIMS."""
         if self.state != FSMState.AWAIT_CLAIMS:
             return
-        if seat != self._pending_from_seat and seat not in self._claims:
+        if seat in self.active_seats and seat != self._pending_from_seat and seat not in self._claims:
             claim_action = self._sanitize_claim(seat, claim_action)
             self._claims[seat] = claim_action
             self._claims_received += 1
-            if self._claims_received == self.num_players - 1:
+            if self._claims_received == len(self.active_seats - {self._pending_from_seat}):
                 await self._resolve_claims_phase()
 
     # ------------------------------------------------------------------
@@ -306,7 +328,11 @@ class GameState:
         self._draw_count = 0
         self._opening_wait = {}
         self._pending_robbing_quad = False
+        self._pending_upgraded_quad = None
         self._called_river_tiles = {}
+        self.overtime_active = False
+        self.active_seats = set(range(self.num_players))
+        self._overtime_result = None
 
         for p in self.players:
             p.reset_for_new_hand()
@@ -342,6 +368,8 @@ class GameState:
     # ------------------------------------------------------------------
 
     async def _begin_player_turn(self, seat: int) -> None:
+        if seat not in self.active_seats:
+            seat = self._next_active_seat(seat)
         self.state = FSMState.PLAYER_TURN
         tile = self.wall.draw()
         if tile is None:
@@ -407,16 +435,16 @@ class GameState:
 
         # Concealed quad declare
         quad_options = self._compute_turn_quad_options(p, drawn_tile)
-        if quad_options['concealed']:
+        if quad_options['concealed'] and not (self._is_overtime_final_turn()):
             options.append(CONCEALED_QUAD_DECLARE)
 
         # Upgraded quad declare
-        if quad_options['upgraded']:
+        if quad_options['upgraded'] and not self._is_overtime_final_turn():
             options.append(UPGRADED_QUAD_DECLARE)
 
         # Redraw
         all_vis = self._all_visible_tiles()
-        if is_redraw_eligible(
+        if not self._is_overtime_final_turn() and is_redraw_eligible(
             drawn_tile,
             own_river=p.all_visible_discards(),
             all_visible_tiles=all_vis,
@@ -447,7 +475,7 @@ class GameState:
 
         if act == 'discard':
             tile_str = action.get('tile')
-            face_down = bool(action.get('face_down', False))
+            face_down = bool(action.get('face_down', False)) and not self._is_overtime_final_turn()
             tile = next((t for t in p.hand if tile_to_str(t) == tile_str), None)
             if tile is None:
                 await self.send(seat, {'type': 'error', 'message': f'Tile {tile_str} not in hand'})
@@ -472,6 +500,9 @@ class GameState:
             await self._do_tsumo(seat, tile)
 
         elif act in (CONCEALED_QUAD_DECLARE, UPGRADED_QUAD_DECLARE):
+            if self._is_overtime_final_turn():
+                await self.send(seat, {'type': 'error', 'message': 'No quad in the final overtime turn'})
+                return
             tile_str = action.get('tile')
             tile = next((t for t in p.hand if tile_to_str(t) == tile_str), None)
             if tile is None:
@@ -483,6 +514,9 @@ class GameState:
             await self._do_self_quad(seat, tile, is_added=(act == UPGRADED_QUAD_DECLARE))
 
         elif act == 'redraw':
+            if self._is_overtime_final_turn():
+                await self.send(seat, {'type': 'error', 'message': 'No redraw after the overtime wall is exhausted'})
+                return
             tile = p.hand[-1]
             all_vis = self._all_visible_tiles()
             if not is_redraw_eligible(tile, p.all_visible_discards(), all_vis):
@@ -540,6 +574,7 @@ class GameState:
 
         p.discard(tile, face_down)
 
+        face_down = face_down and not self._is_overtime_final_turn()
         await self.broadcast({
             'type': 'discarded',
             'seat': seat,
@@ -551,7 +586,7 @@ class GameState:
 
         if face_down:
             # Face-down discard: no claims, proceed to next player
-            self.current_seat = (seat + 1) % self.num_players
+            self.current_seat = self._next_active_seat(seat)
             await self._begin_player_turn(self.current_seat)
             return
 
@@ -583,7 +618,7 @@ class GameState:
         bot_claims: list[tuple[int, dict]] = []
 
         for s in range(self.num_players):
-            if s == from_seat:
+            if s == from_seat or s not in self.active_seats:
                 continue
             p = self.players[s]
             flags = self._claim_win_flags(s, from_seat)
@@ -599,27 +634,28 @@ class GameState:
                 win_flags=flags,
                 face_down=False,
                 has_declared_wait=p.has_declared_wait,
+                downstream_seat=self._next_active_seat(from_seat),
             )
 
             # Build option list for the client
             options = []
             if claims['win']:
                 options.append('win')
-            if claims['triplet_call']:
+            final_discard = self._last_overtime_discard()
+            if not final_discard and claims['triplet_call']:
                 options.append(TRIPLET_CALL)
-            if claims['direct_quad_call']:
+            if not final_discard and claims['direct_quad_call']:
                 options.append(DIRECT_QUAD_CALL)
-            for straight_call in claims['straight_call']:
+            for straight_call in ([] if final_discard else claims['straight_call']):
                 options.append(STRAIGHT_CALL)
                 break  # client picks which tiles; signal availability
             options.append('skip')
+            self._claim_options[s] = options
 
             if options == ['skip']:
                 self._claims[s] = {'claim': 'skip'}
                 self._claims_received += 1
                 continue
-
-            self._claim_options[s] = options
 
             await self.send(s, {
                 'type': 'claim_window',
@@ -643,7 +679,7 @@ class GameState:
         for s, action in bot_claims:
             await self.handle_claim(s, action)
 
-        if self.state == FSMState.AWAIT_CLAIMS and self._claims_received == self.num_players - 1:
+        if self.state == FSMState.AWAIT_CLAIMS and self._claims_received == len(self.active_seats - {from_seat}):
             await self._resolve_claims_phase()
 
         # If all non-discarder seats are bots, claims may already be resolved
@@ -655,7 +691,7 @@ class GameState:
         self._cancel_timeout()
         from_seat = self._pending_from_seat
         tile = self._pending_discard
-        resolution = resolve_claims(tile, from_seat, self._claims, self.num_players)
+        resolution = resolve_claims(tile, from_seat, self._claims, self.num_players, sorted(self.active_seats))
 
         if resolution.winners:
             await self._do_ron(resolution.winners, tile, from_seat)
@@ -690,11 +726,13 @@ class GameState:
             player_pass_count={s: self.players[s].pass_count for s in range(self.num_players)},
             player_declared_wait={s: self.players[s].has_declared_wait for s in range(self.num_players)},
             flags_extra={seat: flags},
+            payment_multiplier=2 if self.overtime_active else 3,
+            active_seats=sorted(self.active_seats),
         )
         if not result.winners:
             await self.send(seat, {'type': 'error', 'message': 'Threshold not met'})
             return
-        await self._end_hand(result)
+        await self._finish_or_start_overtime(result)
 
     async def _do_ron(self, winner_seats: list[int], tile: Tile, from_seat: int) -> None:
         winners_data = []
@@ -715,11 +753,63 @@ class GameState:
             player_pass_count={s: self.players[s].pass_count for s in range(self.num_players)},
             player_declared_wait={s: self.players[s].has_declared_wait for s in range(self.num_players)},
             flags_extra=all_flags,
+            payment_multiplier=2 if self.overtime_active else 3,
+            active_seats=sorted(self.active_seats),
         )
         if not result.winners:
             # All claims failed threshold; no claim succeeds
             await self._continue_after_no_claim()
             return
+        if self._pending_robbing_quad and self._pending_upgraded_quad is not None:
+            p = self.players[from_seat]
+            if tile in p.hand:
+                p.hand.remove(tile)
+            await self.broadcast({'type': 'quad_robbed', 'seat': from_seat, 'tile': tile_to_str(tile)})
+            self._pending_upgraded_quad = None
+            self._no_claim_quad_draw_seat = None
+        await self._finish_or_start_overtime(result)
+
+    async def _finish_or_start_overtime(self, result) -> None:
+        """Hold the first low win for overtime, or finish the hand once."""
+        if self.overtime_active:
+            pending = self._overtime_result
+            if pending is None:
+                raise RuntimeError('Overtime is active without its opening result')
+            pending.winners.extend(result.winners)
+            for seat, payment in result.payments.items():
+                pending.payments[seat] = pending.payments.get(seat, 0) + payment
+            pending.is_exhaustive = result.is_exhaustive
+            pending.draw_payments = result.draw_payments
+            await self._end_hand(pending)
+            return
+
+        if (self.overtime_enabled and self.wall is not None and len(result.winners) == 1
+                and result.winners[0].final_score < 1000 and self.wall.remaining() > 0):
+            winner = result.winners[0]
+            remaining = self.wall.start_overtime(10)
+            if remaining > 0:
+                self._overtime_result = result
+                self.overtime_active = True
+                self.active_seats.discard(winner.seat)
+                winning_tile = winner.scoring.explanation.winning_tile
+                await self.broadcast({
+                    'type': 'overtime_started',
+                    'winner': {
+                        'seat': winner.seat,
+                        'tile': tile_to_str(winning_tile),
+                        'score': winner.final_score,
+                    },
+                    'wall_count': remaining,
+                    'active_seats': sorted(self.active_seats),
+                    'spectator_seats': [winner.seat],
+                })
+                self.current_seat = self._next_active_seat(winner.seat)
+                self._pending_robbing_quad = False
+                self._pending_upgraded_quad = None
+                self._pending_discard = None
+                await self._begin_player_turn(self.current_seat)
+                return
+
         await self._end_hand(result)
 
     # ------------------------------------------------------------------
@@ -838,30 +928,22 @@ class GameState:
         p = self.players[seat]
 
         if is_added:
-            # Remove the added tile from hand, upgrade triplet call to quad
+            self._pending_upgraded_quad = (seat, tile)
+            await self._begin_quad_rob_window(seat, tile)
+            return
+
+        for _ in range(4):
             p.hand.remove(tile)
-            for i, call in enumerate(p.calls):
-                if call.call_type == CallType.TRIPLET and call.tiles[0] == tile:
-                    p.calls[i] = Call(CallType.QUAD, [tile] * 4)
-                    break
-        else:
-            # Concealed quad declare
-            for _ in range(4):
-                p.hand.remove(tile)
-            p.calls.append(Call(CallType.CONCEALED_QUAD, [tile] * 4))
+        p.calls.append(Call(CallType.CONCEALED_QUAD, [tile] * 4))
 
         await self.broadcast({
             'type': 'call_made', 'seat': seat,
-            'call': UPGRADED_QUAD_DECLARE if is_added else CONCEALED_QUAD_DECLARE,
+            'call': CONCEALED_QUAD_DECLARE,
             'tiles': [tile_to_str(tile)] * 4, 'from_seat': seat,
             'pass_count': p.pass_count, 'straight_triplet_count': p.straight_triplet_count,
         })
 
-        # For an upgraded quad declare, other players may rob the quad.
-        if is_added:
-            await self._begin_quad_rob_window(seat, tile)
-        else:
-            await self._begin_quad_draw(seat)
+        await self._begin_quad_draw(seat)
 
     async def _begin_quad_rob_window(self, quad_seat: int, tile: Tile) -> None:
         """Allow others to rob an upgraded quad declare (搶槓 win)."""
@@ -878,10 +960,10 @@ class GameState:
 
         bot_claims = []
         for s in range(self.num_players):
-            if s == quad_seat:
+            if s == quad_seat or s not in self.active_seats:
                 continue
             p = self.players[s]
-            flags = WinFlags(robbing_quad=True, last_tile=(self.wall.remaining() == 0))
+            flags = WinFlags(robbing_quad=True, last_tile=self._is_overtime_final_turn())
             can_win = can_win_on_discard(p.hand, p.calls, tile, flags)
             options = ['win'] if can_win else ['skip']
 
@@ -904,6 +986,9 @@ class GameState:
 
         for s, action in bot_claims:
             await self.handle_claim(s, action)
+
+        if self.state == FSMState.AWAIT_CLAIMS and self._claims_received == len(self.active_seats - {quad_seat}):
+            await self._resolve_claims_phase()
 
         # If nobody robs: proceed to quad supplement draw
         # (handled in _resolve_claims_phase if all skip or via timeout)
@@ -995,6 +1080,15 @@ class GameState:
                 'seat': w.seat,
                 'win_type': w.win_type,
                 'from_seat': w.from_seat,
+                'payment_multiplier': w.payment_multiplier,
+                'overtime': w.payment_multiplier == 2,
+                'active_seats': list(w.active_seats or range(self.num_players)),
+                'payouts': ([{'seat': w.from_seat, 'amount': w.final_score * w.payment_multiplier}]
+                            if w.win_type == 'ron' else [
+                                {'seat': other, 'amount': w.final_score}
+                                for other in (w.active_seats or range(self.num_players))
+                                if other != w.seat
+                            ]),
                 'hand': [tile_to_str(t) for t in self.players[w.seat].hand]
                         + ([tile_to_str(w.scoring.explanation.winning_tile)] if w.win_type == 'ron' else []),
                 'calls': [str(c) for c in self.players[w.seat].calls],
@@ -1006,17 +1100,23 @@ class GameState:
         for p in self.players:
             p.score += result.payments.get(p.seat, 0)
 
-        await self.broadcast({
+        payload = {
             'type': 'hand_result',
             'winners': winners_payload,
             'payments': {str(k): v for k, v in result.payments.items()},
             'scores': {str(p.seat): p.score for p in self.players},
-        })
+            'overtime': self.overtime_active,
+            'is_exhaustive': result.is_exhaustive,
+        }
+        if result.draw_payments is not None:
+            payload['draw_payments'] = {str(k): v for k, v in result.draw_payments.items()}
+            payload['tenpai_seats'] = result.tenpai_seats or []
+        await self.broadcast(payload)
 
         self.state = FSMState.MATCH_END
         if self.hand_complete_fn:
-            await self.hand_complete_fn({'type': 'hand_result', 'winners': winners_payload,
-                                         'payments': {str(k): v for k, v in result.payments.items()}})
+            await self.hand_complete_fn({key: value for key, value in payload.items()
+                                         if key != 'scores'})
 
     async def _exhaustive_draw(self) -> None:
         self._cancel_timeout()
@@ -1027,10 +1127,25 @@ class GameState:
             player_straight_triplet_count={s: self.players[s].straight_triplet_count for s in range(self.num_players)},
             player_hands={s: self.players[s].hand for s in range(self.num_players)},
             player_calls={s: self.players[s].calls for s in range(self.num_players)},
+            active_seats=sorted(self.active_seats),
+            scale_penalty_two_thirds=self.overtime_active,
         )
 
         from scoring.api import waits as _waits
-        tenpai = [s for s in range(self.num_players) if _waits(self.players[s].hand, self.players[s].calls)]
+        tenpai = [s for s in sorted(self.active_seats)
+                  if _waits(self.players[s].hand, self.players[s].calls)]
+
+        if self.overtime_active:
+            pending = self._overtime_result
+            if pending is None:
+                raise RuntimeError('Overtime is active without its opening result')
+            pending.draw_payments = result.payments
+            pending.is_exhaustive = True
+            pending.tenpai_seats = tenpai
+            for seat, payment in result.payments.items():
+                pending.payments[seat] = pending.payments.get(seat, 0) + payment
+            await self._end_hand(pending)
+            return
 
         for p in self.players:
             p.score += result.payments.get(p.seat, 0)
@@ -1067,6 +1182,12 @@ class GameState:
             heavenly_wait=(first_discard and seat != self.dealer
                            and self._opening_wait.get(seat, False)),
         )
+
+    def _is_overtime_final_turn(self) -> bool:
+        return bool(self.overtime_active and self.wall is not None and self.wall.remaining() == 0)
+
+    def _last_overtime_discard(self) -> bool:
+        return self._is_overtime_final_turn() and self._pending_discard is not None
 
     def _can_declare_wait(self, p: PlayerState) -> bool:
         if not self._is_concealed(p):
@@ -1221,6 +1342,14 @@ class GameState:
             'dealer': self.dealer,
             'current_seat': self.current_seat,
             'wall': self.wall.snapshot() if self.wall else None,
+            'overtime_active': self.overtime_active,
+            'active_seats': sorted(self.active_seats),
+            'spectator_seats': sorted(set(range(self.num_players)) - self.active_seats),
+            'overtime_summary': ({
+                'winner': self._overtime_result.winners[0].seat,
+                'tile': tile_to_str(self._overtime_result.winners[0].scoring.explanation.winning_tile),
+                'score': self._overtime_result.winners[0].final_score,
+            } if self._overtime_result else None),
             'players': players,
             'scores': {str(op.seat): op.score for op in self.players},
             'rivers': {str(op.seat): [tile_to_str(t) if not fd else None
@@ -1256,6 +1385,10 @@ class GameState:
     def _sanitize_claim(self, seat: int, claim_action: dict) -> dict:
         claim = claim_action.get('claim', 'skip')
         if claim == 'skip':
+            return {'claim': 'skip'}
+
+        offered = self._claim_options.get(seat)
+        if offered is not None and claim not in offered:
             return {'claim': 'skip'}
 
         tile = self._pending_discard
@@ -1308,8 +1441,30 @@ class GameState:
         self._no_claim_quad_draw_seat = None
 
         if quad_seat is not None:
+            if self._pending_upgraded_quad is not None:
+                owner, tile = self._pending_upgraded_quad
+                player = self.players[owner]
+                if tile not in player.hand:
+                    raise RuntimeError('Upgraded quad tile disappeared before robbery window closed')
+                player.hand.remove(tile)
+                triplet = next((index for index, call in enumerate(player.calls)
+                                if call.call_type == CallType.TRIPLET and call.tiles[0] == tile), None)
+                if triplet is None:
+                    raise RuntimeError('Upgraded quad has no matching triplet')
+                player.calls[triplet] = Call(CallType.QUAD, [tile] * 4)
+                await self.broadcast({
+                    'type': 'call_made', 'seat': owner, 'call': UPGRADED_QUAD_DECLARE,
+                    'tiles': [tile_to_str(tile)] * 4, 'from_seat': owner,
+                    'pass_count': player.pass_count,
+                    'straight_triplet_count': player.straight_triplet_count,
+                })
+                self._pending_upgraded_quad = None
+            self._pending_robbing_quad = False
+            self._pending_discard = None
             await self._begin_quad_draw(quad_seat)
             return
 
-        self.current_seat = next_seat if next_seat is not None else (from_seat + 1) % self.num_players
+        self._pending_robbing_quad = False
+        self._pending_discard = None
+        self.current_seat = next_seat if next_seat is not None else self._next_active_seat(from_seat)
         await self._begin_player_turn(self.current_seat)

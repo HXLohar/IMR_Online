@@ -178,6 +178,12 @@ function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
     straightTripletCount: (snapshot['straight_triplet_count'] as number) ?? 0,
     hasDeclaredWait: (snapshot['has_declared_wait'] as boolean) ?? false,
     wallCount: wall?.remaining ?? 0, currentSeat: snapshot['current_seat'] as number,
+    overtimeActive: snapshot['overtime_active'] === true,
+    overtimeSummary: snapshot['overtime_summary'] && typeof snapshot['overtime_summary'] === 'object' ? {
+      winnerSeat: Number((snapshot['overtime_summary'] as Record<string, unknown>)['winner']),
+      tile: String((snapshot['overtime_summary'] as Record<string, unknown>)['tile']),
+      score: Number((snapshot['overtime_summary'] as Record<string, unknown>)['score']),
+    } : null,
     awaitingClaims: snapshot['state'] === 'AWAIT_CLAIMS',
     dealer: (snapshot['dealer'] as number) ?? 0,
     handNo: (snapshot['hand'] as number) ?? 1,
@@ -216,7 +222,7 @@ function renderRooms(rooms: any[]): void {
     roomTitle.className = 'room-card-title'
     roomTitle.textContent = `#${room.id}`
     const summary = document.createElement('span')
-    summary.textContent = t('lobby.room.summary', { owner: room.owner_name, length: matchLengthLabel(Number(room.length)) })
+    summary.textContent = t('lobby.room.summary', { owner: room.owner_name, length: matchLengthLabel(Number(room.length)), mode: t(room.overtime === false ? 'lobby.overtime.quick' : 'lobby.overtime.standard') })
     const namesElement = document.createElement('small')
     namesElement.textContent = names
     summary.append(document.createElement('br'), namesElement)
@@ -234,8 +240,10 @@ function renderRoom(room: any): void {
   ui('room-title').textContent = t('room.title', { id: room.id })
   ui('room-code').textContent = room.code ? t('room.inviteCode', { code: room.code }) : t('lobby.room.private')
   ;(ui('config-length') as HTMLSelectElement).value = String(room.length)
+  ;(ui('config-overtime') as HTMLSelectElement).value = String(room.overtime !== false)
   const isOwner = room.owner_id !== null && room.owner_id === activeUser?.id
   ;(ui('config-length') as HTMLSelectElement).disabled = !isOwner
+  ;(ui('config-overtime') as HTMLSelectElement).disabled = !isOwner
   ;(ui('start-room-btn') as HTMLButtonElement).disabled = !isOwner
   ;(ui('save-config-btn') as HTMLButtonElement).disabled = !isOwner
   const seats = ui('room-seats')
@@ -298,7 +306,7 @@ function handleMessage(msg: unknown): void {
       const players = m['players'] as Array<{ seat: number; user_id: number | null; name: string; is_bot: boolean; connected?: boolean; score?: number }>
       const mine = players.find((player) => player.user_id === activeUser?.id)
       const totalHands = Number(m['length'] ?? 1)
-      updateStore({ players: players as typeof store.players, mySeat: mine?.seat ?? 0, phase: 'playing', totalHands, waitOptions: [], awaitingClaims: false, timeCardsRemaining: totalHands === 1 ? 2 : totalHands === 4 ? 3 : 4 })
+      updateStore({ players: players as typeof store.players, mySeat: mine?.seat ?? 0, phase: 'playing', totalHands, waitOptions: [], awaitingClaims: false, timeCardsRemaining: totalHands === 1 ? 2 : totalHands === 4 ? 3 : 4, overtimeActive: false, overtimeSummary: null })
       showScreen('game')
       setStatus(message(m['mode'] === 'practice' ? 'status.practiceStarted' : 'status.gameStarted', {
         dealer: () => seatLabel(Number(m['dealer'] ?? store.dealer)),
@@ -309,7 +317,7 @@ function handleMessage(msg: unknown): void {
       showFairnessProof(m['fairness'])
       document.getElementById('result-overlay')!.classList.add('hidden')
       activeResult = null
-      updateStore({ handNo: Number(m['hand'] ?? store.handNo + 1), totalHands: Number(m['total_hands'] ?? store.totalHands), dealer: Number(m['dealer'] ?? store.dealer), lastDiscard: null, waitOptions: [], awaitingClaims: false })
+      updateStore({ handNo: Number(m['hand'] ?? store.handNo + 1), totalHands: Number(m['total_hands'] ?? store.totalHands), dealer: Number(m['dealer'] ?? store.dealer), lastDiscard: null, waitOptions: [], awaitingClaims: false, overtimeActive: false, overtimeSummary: null })
       addLog(message('log.nextHand', { hand: Number(m['hand']), total: Number(m['total_hands']) }))
       break
     }
@@ -379,6 +387,19 @@ function handleMessage(msg: unknown): void {
         setStatus(message('status.gameStarted', { dealer: () => seatLabel(Number(m['dealer'])) }))
         addLog(message('log.gameStarted', { dealer: () => seatLabel(Number(m['dealer'])), wall: wallCount }))
       }
+      render()
+      break
+    }
+
+    case 'overtime_started': {
+      const winner = m['winner'] as Record<string, unknown>
+      const winnerSeat = Number(winner['seat'])
+      const tile = String(winner['tile'])
+      const score = Number(winner['score'])
+      const wallCount = Number(m['wall_count'])
+      updateStore({ overtimeActive: true, overtimeSummary: { winnerSeat, tile, score }, wallCount, awaitingClaims: false, myTurnOptions: [], claimOptions: [], claimTile: null, claimFromSeat: null })
+      setStatus(message('board.overtimeSummary', { winner: () => seatLabel(winnerSeat), tile, score, count: wallCount }))
+      addLog(message('log.overtimeStarted', { winner: () => seatLabel(winnerSeat), tile, score, count: wallCount }))
       render()
       break
     }
@@ -701,11 +722,19 @@ function showHandResult(m: Record<string, unknown>): void {
       score: `${winner['final_score']} ${t('result.points')}`,
       fans: fanNames || t('result.noFans'),
     })
+    if (winner['overtime']) row.textContent += ` · ${t('result.overtime')}`
     if (hand) row.textContent += ` · ${t('result.hand', { tiles: hand })}`
     if (calls) row.textContent += ` · ${t('result.calls', { calls })}`
     body.appendChild(row)
   }
   appendPayments(body, m['payments'])
+  if (m['draw_payments']) {
+    const note = document.createElement('div')
+    const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
+    note.textContent = t('result.drawPenalty', { seats: tenpai })
+    body.appendChild(note)
+    appendPayments(body, m['draw_payments'])
+  }
 }
 
 function showDrawResult(m: Record<string, unknown>): void {
@@ -1018,6 +1047,48 @@ async function toggleProfileSection(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+async function toggleFanCatalog(): Promise<void> {
+  const box = ui('fans-box') as HTMLDialogElement
+  const opening = !box.open
+  if (opening) box.showModal()
+  else box.close()
+  ui('fans-btn').setAttribute('aria-expanded', String(opening))
+  if (!opening) return
+  const content = ui('fans-content')
+  content.textContent = t('profile.loadingReplay')
+  try {
+    const response = await api('/api/fans')
+    content.replaceChildren()
+    for (const fan of response.fans as Array<{name_c: string; value: number; count: number; regular_count: number; overtime_count: number}>) {
+      const card = document.createElement('article')
+      card.className = `fan-entry${fan.regular_count > 0 ? ' has-regular-wins' : fan.overtime_count > 0 ? ' overtime-only' : ''}`
+      const title = document.createElement('strong')
+      title.textContent = fan.name_c
+      const score = document.createElement('span')
+      score.textContent = `${fan.value} ${t('result.points')}`
+      const count = document.createElement('span')
+      count.className = 'fan-count'
+      count.textContent = String(fan.count)
+      const countLabel = document.createElement('small')
+      countLabel.textContent = t('fans.winCount')
+      const breakdown = document.createElement('small')
+      breakdown.className = 'fan-count-breakdown'
+      breakdown.textContent = t('fans.countBreakdown', { regular: fan.regular_count, overtime: fan.overtime_count })
+      card.append(title, score, count, countLabel, breakdown)
+      content.appendChild(card)
+    }
+  } catch {
+    content.textContent = t('profile.loadError')
+  }
+}
+
+ui('fans-btn').addEventListener('click', () => void toggleFanCatalog())
+;(ui('fans-box') as HTMLDialogElement).addEventListener('close', () => ui('fans-btn').setAttribute('aria-expanded', 'false'))
+ui('fans-close').addEventListener('click', () => {
+  ;(ui('fans-box') as HTMLDialogElement).close()
+  ui('fans-btn').setAttribute('aria-expanded', 'false')
+})
+
 // New game button
 // ---------------------------------------------------------------------------
 
@@ -1144,12 +1215,12 @@ ui('queue-cancel-btn').addEventListener('click', () => send({ type: 'queue_leave
 ui('create-room-btn').addEventListener('click', () => send({
   type: 'create_room', length: matchLength((ui('room-length') as HTMLSelectElement).value), visibility: 'private',
 }))
-ui('practice-btn').addEventListener('click', () => send({ type: 'practice_start' }))
+ui('practice-btn').addEventListener('click', () => send({ type: 'practice_start', overtime: (ui('practice-overtime') as HTMLSelectElement).value === 'true' }))
 ui('join-code-btn').addEventListener('click', () => send({
   type: 'join_room', code: (ui('join-code') as HTMLInputElement).value.trim(),
 }))
 ui('save-config-btn').addEventListener('click', () => {
-  send({ type: 'set_room_config', length: matchLength((ui('config-length') as HTMLSelectElement).value), bots: {} })
+  send({ type: 'set_room_config', length: matchLength((ui('config-length') as HTMLSelectElement).value), bots: {}, overtime: (ui('config-overtime') as HTMLSelectElement).value === 'true' })
 })
 ui('start-room-btn').addEventListener('click', () => send({ type: 'start_room' }))
 ui('leave-room-btn').addEventListener('click', () => send({ type: 'leave_room' }))

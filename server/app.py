@@ -13,8 +13,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from db import authenticate, create_session, create_user, delete_session, init_db, profile, replay_for_user, replays_for_user, user_from_session
+from db import authenticate, create_session, create_user, delete_session, fan_catalog_stats, init_db, profile, replay_for_user, replays_for_user, user_from_session
 from multiplayer import Lobby
+from progression import fan_level
+from scoring.fan import load_fans_from_csv
 from fairness import close_interrupted_matches, public_keys
 from protocol.messages import parse_client_message
 
@@ -129,6 +131,21 @@ async def get_profile(request: Request):
     return profile(request_user(request)['id'])
 
 
+@app.get('/api/fans')
+async def get_fans(request: Request):
+    user_id = request_user(request)['id']
+    catalog = load_fans_from_csv()
+    levels = {fan.id: fan_level(fan.value) for fan in catalog.values()}
+    stats = fan_catalog_stats(user_id, levels)
+    return {'fans': [
+        {'id': fan.id, 'name_c': fan.name_c, 'name_e': fan.name_e,
+         'value': fan.value, 'level': levels[fan.id], 'count': stats['counts'].get(fan.id, 0),
+         'regular_count': stats['regular_counts'].get(fan.id, 0),
+         'overtime_count': stats['overtime_counts'].get(fan.id, 0)}
+        for fan in sorted(catalog.values(), key=lambda fan: (-fan.value, fan.id))
+    ]}
+
+
 @app.get('/api/replays/{match_id}')
 async def get_replay(match_id: str, request: Request):
     replay = replay_for_user(match_id, request_user(request)['id'])
@@ -159,7 +176,7 @@ async def handle_ws_message(user: dict, msg: dict) -> None:
         if room.id == '63549000':
             await lobby.start_test_room(room)
     elif kind == 'set_room_config':
-        room = await lobby.set_config(user_id, int(msg.get('length', 1)), {})
+        room = await lobby.set_config(user_id, int(msg.get('length', 1)), {}, msg.get('overtime'))
         await room_state(room)
     elif kind == 'start_room':
         await lobby.start_room(user_id)
@@ -169,7 +186,7 @@ async def handle_ws_message(user: dict, msg: dict) -> None:
         length = int(msg.get('length', 1))
         await lobby.leave_queue(user_id, length)
     elif kind == 'practice_start':
-        await lobby.start_practice(user_id, user['username'])
+        await lobby.start_practice(user_id, user['username'], bool(msg.get('overtime', True)))
     elif kind == 'leave_room':
         await lobby.leave_room(user_id)
     elif kind == 'discard':

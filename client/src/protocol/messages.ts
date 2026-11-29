@@ -1,4 +1,5 @@
 export type MatchLength = 1 | 4 | 8
+export type OvertimeEnabled = boolean
 export type RoomVisibility = 'private'
 export type BotType = 'efficiency' | 'auto_call' | 'discard_only'
 export type ClaimType = 'straight_call' | 'triplet_call' | 'direct_quad_call' | 'win' | 'skip'
@@ -11,10 +12,10 @@ export type ClientMessage =
   | { type: 'create_room'; length?: MatchLength; visibility?: RoomVisibility }
   | { type: 'join_room'; room_id: string; code?: string }
   | { type: 'join_room'; code: string; room_id?: string }
-  | { type: 'set_room_config'; length?: MatchLength; bots?: Record<string, BotType | null> }
+  | { type: 'set_room_config'; length?: MatchLength; bots?: Record<string, BotType | null>; overtime?: OvertimeEnabled }
   | { type: 'start_room' }
   | { type: 'queue_join'; length?: MatchLength }
   | { type: 'queue_leave'; length?: MatchLength }
-  | { type: 'practice_start' }
+  | { type: 'practice_start'; overtime?: OvertimeEnabled }
   | { type: 'leave_room' }
   | { type: 'resume' }

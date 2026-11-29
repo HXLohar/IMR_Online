@@ -47,6 +47,8 @@ export interface GameStore {
   others: Record<number, OtherPlayer>
 
   wallCount: number
+  overtimeActive: boolean
+  overtimeSummary: { winnerSeat: number; tile: string; score: number } | null
   currentSeat: number
   awaitingClaims: boolean
   dealer: number
@@ -92,6 +94,8 @@ export const store: GameStore = {
   hasDeclaredWait: false,
   others: {},
   wallCount: 0,
+  overtimeActive: false,
+  overtimeSummary: null,
   currentSeat: 0,
   awaitingClaims: false,
   dealer: 0,

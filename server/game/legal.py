@@ -180,6 +180,7 @@ def legal_claims(
     win_flags: WinFlags | None = None,
     face_down: bool = False,
     has_declared_wait: bool = False,
+    downstream_seat: int | None = None,
 ) -> dict:
     """
     Compute the full set of legal claims this player can make on a discard.
@@ -198,7 +199,7 @@ def legal_claims(
     if face_down:
         return _claims_result([], False, False, False)
 
-    downstream = (from_seat + 1) % num_players
+    downstream = (from_seat + 1) % num_players if downstream_seat is None else downstream_seat
     is_downstream = (my_seat == downstream)
 
     straight_calls = [] if has_declared_wait else can_straight_call(hand, discard, pass_count, straight_triplet_count) if is_downstream else []

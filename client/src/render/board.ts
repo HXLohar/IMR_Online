@@ -53,6 +53,16 @@ export function renderBoard(): void {
   const board = el('board')
   board.dataset.currentSeat = String(store.currentSeat)
   el('wall-counter').textContent = t('board.wall', { count: store.wallCount })
+  const overtimeIndicator = el('overtime-indicator')
+  overtimeIndicator.hidden = !store.overtimeActive || !store.overtimeSummary
+  if (store.overtimeSummary) {
+    overtimeIndicator.textContent = t('board.overtimeSummary', {
+      winner: seatLabel(store.overtimeSummary.winnerSeat),
+      tile: store.overtimeSummary.tile,
+      score: store.overtimeSummary.score,
+      count: store.wallCount,
+    })
+  }
 
   const current = playerAt(store.currentSeat)
   const curName = current?.name ?? t('seat.number', { seat: store.currentSeat })
