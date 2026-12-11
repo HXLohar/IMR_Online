@@ -12,3 +12,11 @@ client/.pytest_cache/
 client/dist/
 server/*.sqlite3
 *.pyc
+*.doc
+*.docx
+
+# Local reports, presentations, and document generation files
+*.ppt
+*.pptx
+*.pdf
+.codex-docx-work/
