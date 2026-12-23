@@ -121,7 +121,7 @@ function clearWaitAutoDiscardTimer(): void {
 }
 
 function canAddPass(): boolean {
-  return store.pass_count + store.straightTripletCount < 3
+  return store.pass_count < 2 && store.pass_count + store.straightTripletCount < 3
 }
 
 function canAddStraightTripletCall(): boolean {

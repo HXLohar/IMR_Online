@@ -29,6 +29,8 @@ def test_total_pass_call_limit():
     assert can_add_straight_triplet_call(2, 0)
     assert not can_add_straight_triplet_call(2, 1)
     assert not can_add_straight_triplet_call(1, 2)
+    assert can_add_pass(1, 1)
+    assert not can_add_pass(2, 0)
     assert not can_add_pass(0, 3)
 
 

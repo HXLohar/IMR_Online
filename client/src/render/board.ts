@@ -106,18 +106,15 @@ function renderWaitInfo(): void {
 }
 
 function renderTenpaiDetails(): void {
-  const toggle = el('tenpai-info-toggle') as HTMLButtonElement
   const handToggle = el('tenpai-hand-toggle') as HTMLButtonElement
   const panel = el('tenpai-info-panel')
   const body = el('tenpai-info-body')
   const details = store.tenpaiDetails
   const hasDetails = Boolean(details && details.waits.length)
-  toggle.hidden = !hasDetails
   handToggle.hidden = !hasDetails
   if (!hasDetails || !details) {
     panel.hidden = true
     el('player-area').classList.remove('tenpai-panel-open')
-    toggle.setAttribute('aria-expanded', 'false')
     handToggle.setAttribute('aria-expanded', 'false')
     body.replaceChildren()
     return
@@ -186,14 +183,8 @@ function renderRiver(seat: number, riverId: string): void {
   const declaredMark = store.declaredWaitMarks[seat]
 
   river.forEach((t, i) => {
-    if (calledIdxs.includes(i)) {
-      const slot = document.createElement('div')
-      slot.className = 'river-slot'
-      if (declaredMark?.riverIndex === i) slot.classList.add('declared-wait-slot')
-      tiles.appendChild(slot)
-      return
-    }
     const tileEl = makeTile(t, ['small-tile'])
+    if (calledIdxs.includes(i)) tileEl.classList.add('called-discard')
     if (declaredMark?.riverIndex === i) tileEl.classList.add('declared-wait-tile')
     tiles.appendChild(tileEl)
   })
@@ -201,7 +192,7 @@ function renderRiver(seat: number, riverId: string): void {
   // Long rivers grow instead of scrolling: our river and the opposite river
   // grow away from the table centre (4th row), while side rivers widen so the
   // rotated 6th row is not clipped.
-  const columns = riverId === 'river-0' || riverId === 'river-2' ? 7 : 4
+  const columns = riverId === 'river-0' || riverId === 'river-2' ? 7 : 6
   const rows = Math.ceil(river.length / columns)
   const isLong = riverId === 'river-0' || riverId === 'river-2' ? rows > 3 : rows > 5
   riverEl.classList.toggle('is-long', isLong)

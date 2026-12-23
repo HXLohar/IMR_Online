@@ -69,7 +69,7 @@ let activeRoom: any | null = null
 let currentRooms: any[] = []
 let activeResult: Record<string, unknown> | null = null
 let lastHandResult: Record<string, unknown> | null = null
-let activeWinnerIndex = 0
+let settlementPage = 0
 let resultArrowMarkerId = 0
 let activeMatchMode = ''
 let resultCountdown: ReturnType<typeof setTimeout> | null = null
@@ -479,14 +479,14 @@ function handleMessage(msg: unknown): void {
     case 'match_finished': {
       updateStore({ lastResult: m, phase: 'ended', myTurnOptions: [], waitOptions: [], claimOptions: [] })
       showScreen('game')
-      showMatchResult(m)
+      showSettlement(m)
       render()
       break
     }
     case 'rating_result': {
       activeRatingResult = m as unknown as RatingResult
       activeProfile = activeProfile ? { ...activeProfile, rating: activeRatingResult.after_tenths / 10 } : null
-      if (activeResult?.type === 'match_finished') showMatchResult(activeResult)
+      if (activeResult?.type === 'match_finished') showSettlement(activeResult)
       break
     }
     case 'game_start': {
@@ -858,12 +858,15 @@ function handleMessage(msg: unknown): void {
     }
 
     case 'hand_result': {
+      // Preserve server order within each group of simultaneous wins.
+      const winners = (m['winners'] as Array<Record<string, unknown>>) ?? []
+      m['winners'] = [...winners].sort((a, b) => Number(Boolean(a.overtime)) - Number(Boolean(b.overtime)))
       applyScores(m['scores'])
       lastHandResult = m
       updateStore({ lastResult: m })
       clearResultCountdown()
-      activeWinnerIndex = 0
-      showHandResult(m)
+      settlementPage = 0
+      showSettlement(m)
       addLog(message('log.handSettled'))
       render()
       break
@@ -880,7 +883,7 @@ function handleMessage(msg: unknown): void {
         if (winner) {
           winner['earned'] = Number(m['earned'])
           winner['exp_sources'] = sources
-          if (winners[activeWinnerIndex] === winner) showHandResult(activeResult)
+          if (winners[settlementPage] === winner) showSettlement(activeResult)
         }
       }
       renderProfileSummary()
@@ -888,11 +891,12 @@ function handleMessage(msg: unknown): void {
     }
 
     case 'draw_result': {
+      settlementPage = 0
       applyScores(m['scores'])
       lastHandResult = m
       updateStore({ lastResult: m })
       clearResultCountdown()
-      showDrawResult(m)
+      showSettlement(m)
       addLog(message('log.drawSettled'))
       render()
       break
@@ -917,33 +921,75 @@ function handleMessage(msg: unknown): void {
 // Result overlay
 // ---------------------------------------------------------------------------
 
-function showMatchResult(m: Record<string, unknown>): void {
+function hasPenalty(payments: unknown): boolean {
+  return Boolean(payments && typeof payments === 'object' && Object.values(payments).some(amount => Number(amount) < 0))
+}
+
+function settlementLabels(): string[] {
+  if (lastHandResult?.type !== 'hand_result') return []
+  const winners = lastHandResult.winners as Array<Record<string, unknown>>
+  let regular = 0
+  let overtime = 0
+  const labels = winners.map(winner => {
+    const n = winner.overtime ? ++overtime : ++regular
+    const label = t(winner.overtime ? 'result.overtime' : 'result.regular')
+    return n === 1 ? label : `${label} ${n}`
+  })
+  if (hasPenalty(lastHandResult.draw_payments)) labels.push(t('result.penalty'))
+  return labels
+}
+
+function selectSettlementPage(index: number): void {
+  if (!activeResult || index === settlementPage) return
   clearResultCountdown()
-  const sameResult = activeResult === m
+  settlementPage = index
+  showSettlement(activeResult)
+}
+
+function showSettlement(m: Record<string, unknown>): void {
+  const finalMatch = m.type === 'match_finished'
+  if (finalMatch) clearResultCountdown()
   activeResult = m
-  if (!sameResult) activeWinnerIndex = 0
-  const overlay = document.getElementById('result-overlay')!
-  const title = document.getElementById('result-title')!
-  const body = document.getElementById('result-body')!
-  overlay.classList.remove('hidden')
-  configureResultActions(true)
-  body.replaceChildren()
-  const handResult = lastHandResult?.['type'] === 'hand_result' ? lastHandResult : null
-  const drawResult = lastHandResult?.['type'] === 'draw_result' ? lastHandResult : null
-  overlay.classList.toggle('is-settlement', Boolean(handResult || drawResult))
-  if (handResult) {
-    const winners = (handResult['winners'] as Array<Record<string, unknown>>) ?? []
-    title.textContent = winners.length > 1
-      ? t('result.winnerPage', { current: activeWinnerIndex + 1, total: winners.length })
-      : t('result.matchComplete')
-    renderWinnerSettlement(body, handResult, activeWinnerIndex)
-  } else if (drawResult) {
-    title.textContent = t('result.drawSettlement')
-    renderDrawSettlement(body, drawResult)
-  } else {
-    title.textContent = t('result.matchComplete')
+  const hand = lastHandResult
+  const labels = settlementLabels()
+  const nav = ui('result-nav')
+  const tabs = ui('result-tabs')
+  nav.hidden = labels.length < 2
+  tabs.replaceChildren()
+  if (!nav.hidden) {
+    labels.forEach((label, index) => {
+      const tab = document.createElement('button')
+      tab.textContent = label
+      if (index === settlementPage) tab.setAttribute('aria-current', 'page')
+      tab.onclick = () => selectSettlementPage(index)
+      tabs.appendChild(tab)
+    })
   }
-  appendMatchSummary(body, m)
+  const overlay = ui('result-overlay')
+  overlay.classList.remove('hidden')
+  overlay.classList.toggle('is-settlement', Boolean(hand))
+  tabs.children[settlementPage]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  configureResultActions(finalMatch)
+  const body = ui('result-body')
+  body.replaceChildren()
+  body.scrollTop = 0
+  if (hand?.type === 'hand_result') {
+    const winners = hand.winners as Array<Record<string, unknown>>
+    if (settlementPage < winners.length) {
+      renderWinnerSettlement(body, hand, settlementPage)
+    } else {
+      renderDrawSettlement(body, { ...hand, payments: hand.draw_payments })
+    }
+  } else if (hand?.type === 'draw_result') {
+    renderDrawSettlement(body, hand)
+  } else {
+    ui('result-title').textContent = t('result.matchComplete')
+  }
+  if (finalMatch) appendMatchSummary(body, m)
+  else if (settlementPage + 1 >= labels.length) {
+    if (resultCountdownSeconds > 0) renderCountdownLabel()
+    else startResultCountdown()
+  }
 }
 
 function appendMatchSummary(body: HTMLElement, m: Record<string, unknown>): void {
@@ -970,44 +1016,11 @@ function appendMatchSummary(body: HTMLElement, m: Record<string, unknown>): void
     }
   }
   const winners = (lastHandResult?.['winners'] as Array<Record<string, unknown>>) ?? []
-  const showingOwnWin = Number(winners[activeWinnerIndex]?.['seat']) === store.mySeat
+  const showingOwnWin = Number(winners[settlementPage]?.['seat']) === store.mySeat
   if (matchExpEarned && (!lastHandResult || showingOwnWin)) {
     if (activeProfile) appendExpProgress(body, activeProfile, matchExpEarned, matchExpSources)
     else appendExpBreakdown(body, matchExpSources, matchExpEarned)
   }
-}
-
-function showHandResult(m: Record<string, unknown>): void {
-  activeResult = m
-  const overlay = document.getElementById('result-overlay')!
-  const title = document.getElementById('result-title')!
-  const body = document.getElementById('result-body')!
-  overlay.classList.remove('hidden')
-  overlay.classList.add('is-settlement')
-  configureResultActions(false)
-  body.replaceChildren()
-  const winners = (m['winners'] as Array<Record<string, unknown>>) ?? []
-  title.textContent = winners.length > 1
-    ? t('result.winnerPage', { current: activeWinnerIndex + 1, total: winners.length })
-    : t('result.handSettlement')
-  renderWinnerSettlement(body, m, activeWinnerIndex)
-  if (resultCountdownSeconds > 0) renderCountdownLabel()
-  else if (winners.length <= 1) startResultCountdown()
-}
-
-function showDrawResult(m: Record<string, unknown>): void {
-  activeResult = m
-  const overlay = document.getElementById('result-overlay')!
-  const title = document.getElementById('result-title')!
-  const body = document.getElementById('result-body')!
-  overlay.classList.remove('hidden')
-  overlay.classList.add('is-settlement')
-  configureResultActions(false)
-  title.textContent = t('result.drawSettlement')
-  body.replaceChildren()
-  renderDrawSettlement(body, m)
-  if (resultCountdownSeconds > 0) renderCountdownLabel()
-  else startResultCountdown()
 }
 
 function renderWinnerSettlement(body: HTMLElement, m: Record<string, unknown>, winnerIndex: number): void {
@@ -1019,13 +1032,6 @@ function renderWinnerSettlement(body: HTMLElement, m: Record<string, unknown>, w
   section.appendChild(appendPaymentDiagram(
     winnerPayments(winner, m['payments']), Number(winner['seat']), true, m['scores'],
   ))
-  if (m['draw_payments'] && typeof m['draw_payments'] === 'object') {
-    const drawPenalty = document.createElement('div')
-    drawPenalty.className = 'result-draw-penalty'
-    const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
-    drawPenalty.textContent = t('result.drawPenalty', { seats: tenpai })
-    section.append(drawPenalty, appendPaymentDiagram(m['draw_payments'], undefined, false, m['scores']))
-  }
   section.appendChild(document.createElement('div')).className = 'result-divider'
 
   const fans = (winner['fans'] as Array<Record<string, unknown>>) ?? []
@@ -1224,7 +1230,8 @@ function renderDrawSettlement(body: HTMLElement, m: Record<string, unknown>): vo
   const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
   const note = document.createElement('div')
   note.className = 'result-winner-head'
-  note.textContent = t('result.tenpai', { seats: tenpai })
+  const penalty = hasPenalty(m.payments) ? t('result.penalty') + ' · ' : ''
+  note.textContent = penalty + t('result.tenpai', { seats: tenpai })
   section.append(note, appendPaymentDiagram(m['payments'], undefined, false, m['scores']))
   section.appendChild(document.createElement('div')).className = 'result-divider'
   const hands = (m['hands'] as Record<string, string[]>) ?? {}
@@ -1360,9 +1367,12 @@ function configureResultActions(finalMatch: boolean): void {
   const exit = ui('btn-result-exit') as HTMLButtonElement
   const continueButton = ui('btn-new-game') as HTMLButtonElement
   exit.hidden = !finalMatch || activeMatchMode !== 'room'
+  ;(ui('result-skip') as HTMLButtonElement).disabled = false
   exit.disabled = false
   continueButton.disabled = false
-  continueButton.textContent = t('result.continue')
+  continueButton.textContent = '>>>'
+  continueButton.setAttribute('aria-label', settlementPage + 1 < settlementLabels().length
+    ? t('result.nextPage') : t('result.continue'))
 }
 
 function clearResultCountdown(): void {
@@ -1372,9 +1382,7 @@ function clearResultCountdown(): void {
 }
 
 function renderCountdownLabel(): void {
-  ;(ui('btn-new-game') as HTMLButtonElement).textContent = t('result.continueCountdown', {
-    seconds: resultCountdownSeconds,
-  })
+  ui('btn-new-game').textContent = `>>> (${resultCountdownSeconds})`
 }
 
 function startResultCountdown(): void {
@@ -1402,7 +1410,7 @@ function closeResultOverlay(): void {
   ui('result-overlay').classList.add('hidden')
   ui('result-overlay').classList.remove('is-settlement')
   activeResult = null
-  activeWinnerIndex = 0
+  settlementPage = 0
 }
 
 function requestHandContinue(): void {
@@ -1413,26 +1421,18 @@ function requestHandContinue(): void {
 }
 
 function continueFromResult(): void {
-  const result = activeResult
-  if (!result) return
-  clearResultCountdown()
-  if (result['type'] === 'hand_result') {
-    const winners = (result['winners'] as Array<Record<string, unknown>>) ?? []
-    if (activeWinnerIndex + 1 < winners.length) {
-      activeWinnerIndex += 1
-      showHandResult(result)
-      return
-    }
+  if (settlementPage + 1 < settlementLabels().length) {
+    selectSettlementPage(settlementPage + 1)
+    return
   }
-  if (result['type'] === 'match_finished') {
-    const winners = lastHandResult?.['type'] === 'hand_result'
-      ? (lastHandResult['winners'] as Array<Record<string, unknown>>) ?? []
-      : []
-    if (activeWinnerIndex + 1 < winners.length) {
-      activeWinnerIndex += 1
-      showMatchResult(result)
-      return
-    }
+  finishSettlement()
+}
+
+function finishSettlement(): void {
+  if (!activeResult) return
+  clearResultCountdown()
+  if (activeResult.type === 'match_finished') {
+    ;(ui('result-skip') as HTMLButtonElement).disabled = true
     if (activeMatchMode === 'room') {
       ;(ui('btn-new-game') as HTMLButtonElement).disabled = true
       ;(ui('btn-result-exit') as HTMLButtonElement).disabled = true
@@ -2159,9 +2159,7 @@ document.getElementById('wait-info-close')?.addEventListener('click', () => {
 function setTenpaiPanelOpen(open: boolean): void {
   ui('tenpai-info-panel').hidden = !open
   document.getElementById('player-area')?.classList.toggle('tenpai-panel-open', open)
-  for (const id of ['tenpai-info-toggle', 'tenpai-hand-toggle']) {
-    document.getElementById(id)?.setAttribute('aria-expanded', String(open))
-  }
+  ui('tenpai-hand-toggle').setAttribute('aria-expanded', String(open))
 }
 
 function toggleTenpaiPanel(): void {
@@ -2173,7 +2171,6 @@ function toggleTenpaiPanel(): void {
   }
 }
 
-document.getElementById('tenpai-info-toggle')?.addEventListener('click', toggleTenpaiPanel)
 document.getElementById('tenpai-hand-toggle')?.addEventListener('click', toggleTenpaiPanel)
 
 document.getElementById('tenpai-info-close')?.addEventListener('click', () => {
@@ -2210,7 +2207,7 @@ document.addEventListener('keydown', (event) => {
   const tenpaiPanel = ui('tenpai-info-panel')
   if (!tenpaiPanel.hidden) {
     setTenpaiPanelOpen(false)
-    ui('tenpai-info-toggle').focus()
+    ui('tenpai-hand-toggle').focus()
     return
   }
   const log = ui('log-container')
@@ -2220,6 +2217,7 @@ document.addEventListener('keydown', (event) => {
   ui('log-toggle').focus()
 })
 
+ui('result-skip').addEventListener('click', finishSettlement)
 ui('btn-new-game').addEventListener('click', continueFromResult)
 ui('btn-result-exit').addEventListener('click', () => {
   if (activeMatchMode !== 'room' || activeResult?.type !== 'match_finished') return
@@ -2252,9 +2250,7 @@ onLocaleChange(() => {
   if ((ui('achievements-box') as HTMLDialogElement).open) renderAchievements()
   if ((ui('fans-box') as HTMLDialogElement).open) renderFanCatalog()
   render()
-  if (activeResult?.type === 'match_finished') showMatchResult(activeResult)
-  if (activeResult?.type === 'hand_result') showHandResult(activeResult)
-  if (activeResult?.type === 'draw_result') showDrawResult(activeResult)
+  if (activeResult) showSettlement(activeResult)
 })
 
 const languageSelect = ui('language-select') as HTMLSelectElement

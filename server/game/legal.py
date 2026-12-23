@@ -32,7 +32,7 @@ def straight_triplet_limit(pass_count: int) -> int | None:
 
 
 def can_add_pass(pass_count: int, straight_triplet_count: int) -> bool:
-    return pass_count + straight_triplet_count < 3
+    return pass_count < 2 and pass_count + straight_triplet_count < 3
 
 
 def can_add_straight_triplet_call(pass_count: int, straight_triplet_count: int) -> bool:

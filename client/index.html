@@ -174,7 +174,7 @@
     .payment-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 2px 0; }
     .result-winner { display: grid; gap: 12px; padding: 0; }
     .result-winner-head { color: #f1f7f2; font-size: 18px; font-weight: 700; }
-    .result-diagram { position: relative; width: min(100%, 560px); height: 250px; margin: 0 auto; }
+    .result-diagram { position: relative; width: min(100%, 560px); height: 250px; margin: 12px auto; }
     .result-diagram svg { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
     .result-arrow { fill: none; stroke: #d3e4d7; stroke-width: 3; }
     .result-seat { position: absolute; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; width: clamp(68px, 18vw, 90px); aspect-ratio: 1; padding: 5px; border: 2px solid #9bb7a2; border-radius: 50%; color: #f1f7f2; background: #123b29; text-align: center; transform: translate(-50%, -50%); }
@@ -199,7 +199,6 @@
     .result-tag-overtime { background: #657a8c; }
     .result-tag-win-type { background: #35664b; border: 1px solid #9fc6a4; }
     .result-tag-special-win { background: #735c1e; border: 1px solid #e5c875; }
-    .result-draw-penalty { color: #536258; font-size: 14px; font-weight: 700; }
     .result-fan-row { display: flex; align-items: stretch; gap: 10px; flex-wrap: nowrap; }
     .result-fan-row .result-tag { align-self: center; }
     .result-fan-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; flex: 1 1 auto; min-width: 0; }
@@ -232,6 +231,12 @@
     .payment-pos { color: #a8e6b1; }
     .payment-zero { color: #d1ded4; }
     .payment-neg { color: #ffaaa5; }
+    #result-nav:not([hidden]), #result-tabs { display: flex; align-items: center; gap: 8px; }
+    #result-nav { flex: none; margin-bottom: 12px; border-bottom: 1px solid #53785f; padding-bottom: 10px; }
+    #result-tabs { flex: 1; min-width: 0; overflow-x: auto; }
+    #result-nav button { flex: none; background: #183f30; color: #ebf1ed; border: 1px solid #53785f; }
+    #result-tabs button[aria-current="page"] { background: #f0d98f; color: #172a1c; font-weight: bold; }
+    #result-nav button:hover { border-color: #f0d98f; }
     .result-actions { display: flex; justify-content: flex-end; gap: 12px; flex: 0 0 auto; margin-top: 18px; }
     .result-actions button { min-width: 136px; min-height: 58px; padding: 8px 22px; border: 2px solid #9bb7a2; border-radius: 6px; color: #f1f7f2; background: #17432d; font-size: 22px; }
     .result-actions button:hover:not(:disabled) { color: #fff; background: #286341; }
@@ -1107,12 +1112,6 @@
     .game-mode .wait-info-close { min-width: 28px; min-height: 28px; padding: 0; color: #eaf1eb; background: transparent; border: 1px solid #476b59; border-radius: 6px; }
     .game-mode .wait-info-row { padding: 9px 0; border-top: 1px solid rgba(184,215,195,.16); font-size: 13px; line-height: 1.45; }
     .game-mode .wait-info-row:first-child { margin-top: 8px; }
-    .game-mode .tenpai-info-toggle {
-      min-height: 34px; padding: 6px 12px; color: #241b06; background: #f0d98f;
-      border: 1px solid #fff1b0; border-radius: 8px; font-size: 13px; font-weight: 800;
-      box-shadow: 0 2px 0 rgba(0,0,0,.3);
-    }
-    .game-mode .tenpai-info-toggle:hover:not(:disabled) { background: #fff1b0; }
     .game-mode .tenpai-info-panel {
       position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
       z-index: 7; width: min(94%, 520px); max-height: min(50vh, 420px); overflow: auto;
@@ -1188,6 +1187,7 @@
       box-shadow: 0 0 0 3px rgba(215,185,109,.22), 0 4px 12px rgba(0,0,0,.32);
       font-size: 12px; font-weight: 900; letter-spacing: .08em; animation: wait-pulse 1.4s ease-in-out infinite;
     }
+    :lang(en) .game-mode .opponent-side.has-declared-wait .player-info { padding-right: 132px; }
     .game-mode .wait-status-badge[hidden] { display: none; }
     @keyframes wait-pulse { 50% { box-shadow: 0 0 0 6px rgba(215,185,109,.08), 0 4px 16px rgba(0,0,0,.38); } }
 
@@ -1337,13 +1337,13 @@
     .game-mode .table-center #river-2 { top: 0; }
     .game-mode .table-center #river-0 { bottom: 0; }
     .game-mode .table-center #river-3,
-    .game-mode .table-center #river-1 { top: 50%; width: 200px; height: 120px; transform: translateY(-50%); }
+    .game-mode .table-center #river-1 { top: 50%; width: 200px; height: 174px; transform: translateY(-50%); }
     .game-mode .table-center #river-3 { left: 0; }
     .game-mode .table-center #river-1 { right: 0; }
     .game-mode .table-center #river-2 .river-tiles,
     .game-mode .table-center #river-0 .river-tiles { grid-template-columns: repeat(7, 26px); gap: 2px; }
     .game-mode .table-center #river-3 .river-tiles,
-    .game-mode .table-center #river-1 .river-tiles { grid-template-columns: repeat(4, 26px); gap: 2px; }
+    .game-mode .table-center #river-1 .river-tiles { grid-template-columns: repeat(6, 26px); gap: 2px; }
     .game-mode .table-center #river-2 .river-tiles { transform: rotate(180deg); }
     .game-mode .table-center #river-3 .river-tiles { transform: rotate(90deg); }
     .game-mode .table-center #river-1 .river-tiles { transform: rotate(-90deg); }
@@ -1359,21 +1359,15 @@
     .game-mode .table-center #river-2.is-long {
       top: -38px; height: 158px; align-items: flex-end;
     }
-    /* Side rivers rotate 4 tiles per column; a 6th row needs a wider area. */
+    /* Side rivers rotate 6 tiles per column; a 6th row needs a wider area. */
     .game-mode .table-center #river-3.is-long,
     .game-mode .table-center #river-1.is-long { width: 270px; }
-    /* The discard that announced a wait: yellow ring/dot; if it was called,
-       the empty river slot keeps a yellow line (horizontal locally, so the
-       rotated side rivers get the vertical line requested). */
+    .tile.called-discard { background: rgba(255,250,240,.45); border-color: transparent; }
+    .tile.called-discard > img, .tile.called-discard > .tile-fallback { opacity: .48; }
     .tile.declared-wait-tile { box-shadow: 0 0 0 2px #ffd84a, 0 0 0 5px rgba(255,216,74,.22); }
     .tile.declared-wait-tile::after {
       content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px;
       border-radius: 50%; background: #ffd84a; box-shadow: 0 0 7px rgba(255,216,74,.95);
-    }
-    .river-slot.declared-wait-slot { position: relative; visibility: visible; }
-    .river-slot.declared-wait-slot::after {
-      content: ''; position: absolute; top: 50%; left: 1px; right: 1px; height: 2px;
-      background: #ffd84a; box-shadow: 0 0 6px rgba(255,216,74,.75); transform: translateY(-50%);
     }
     .game-mode .table-center .table-status {
       position: absolute; top: 50%; left: 50%; width: min(38%, 160px); min-height: 0;
@@ -1413,10 +1407,11 @@
     .game-mode #time-cards img { width: 37px; height: 40px; object-fit: contain; }
     @media (max-width: 900px) {
       .game-mode .center-area { grid-template-columns: minmax(190px, .62fr) minmax(0, 1.55fr) minmax(190px, .62fr); }
+      .game-mode .table-center .river-tiles .small-tile { width: 21px; height: 29px; }
       .game-mode .table-center #river-2 .river-tiles,
       .game-mode .table-center #river-0 .river-tiles { grid-template-columns: repeat(7, 21px); gap: 2px; }
       .game-mode .table-center #river-3 .river-tiles,
-      .game-mode .table-center #river-1 .river-tiles { grid-template-columns: repeat(4, 21px); gap: 2px; }
+      .game-mode .table-center #river-1 .river-tiles { grid-template-columns: repeat(6, 21px); gap: 2px; }
       .game-mode #player-area #hand-area { padding-right: 35px; padding-left: 72px; }
     }
     @media (prefers-reduced-motion: reduce) { .game-mode .wait-status-badge { animation: none; } }
@@ -1774,7 +1769,6 @@
           <span id="overtime-indicator" class="overtime-indicator" hidden></span>
         </div>
         <div class="battle-actions">
-          <button id="tenpai-info-toggle" class="board-action tenpai-info-toggle" data-i18n="board.tenpaiInfoToggle" aria-controls="tenpai-info-panel" aria-expanded="false" hidden>已聽牌</button>
           <button id="wait-info-toggle" class="board-action wait-info-toggle" data-i18n-aria-label="board.waitInfoToggle" aria-controls="wait-info-panel" aria-expanded="false" hidden>?</button>
           <span id="connection-indicator" class="connection-indicator" data-i18n="board.playerConnected">已連線</span>
           <button id="battle-fans" class="board-action" data-i18n="common.fans" aria-controls="fans-box" aria-haspopup="dialog">番種表</button>
@@ -1869,10 +1863,14 @@
   <div id="result-overlay" class="hidden">
     <div id="result-box">
       <h2 id="result-title" data-i18n="result.handSettlement">結算</h2>
+      <nav id="result-nav" hidden>
+        <div id="result-tabs"></div>
+        <button id="result-skip" data-i18n="result.skip">跳過</button>
+      </nav>
       <div id="result-body"></div>
       <div class="result-actions">
         <button id="btn-result-exit" class="danger" data-i18n="result.exit" hidden>退出</button>
-        <button id="btn-new-game" data-i18n="result.continue">繼續</button>
+        <button id="btn-new-game" aria-label="繼續">&gt;&gt;&gt;</button>
       </div>
     </div>
   </div>
