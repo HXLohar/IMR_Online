@@ -5,7 +5,7 @@ export function showFairnessProof(proof: unknown): void {
   if (!proof) {
     box.hidden = true
     document.getElementById('fairness-proof')!.textContent = ''
-    ;(document.getElementById('fairness-verify-link') as HTMLAnchorElement).removeAttribute('href')
+    ;(document.getElementById('fairness-verify-link') as HTMLAnchorElement).setAttribute('href', '/fairness.html?view=verify')
     return
   }
   box.hidden = false

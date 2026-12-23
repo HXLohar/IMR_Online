@@ -9,7 +9,7 @@ import { renderControls, initKeyboardShortcuts, resetTurnToggles, initActionPref
 import type { ClaimType, MatchLength } from './protocol/messages'
 import { initFairnessFooter, showFairnessProof } from './fairness-footer'
 import {
-  applyTranslations, formatDateTime, getLocale, message, onLocaleChange, setLocale, t,
+  applyTranslations, windKeys, formatDateTime, getLocale, message, onLocaleChange, setLocale, t,
   type TranslationKey,
 } from './i18n'
 
@@ -66,7 +66,7 @@ interface ReplaySummary {
 let activeProfile: ProfileSummary | null = null
 let activeReplays: ReplaySummary[] = []
 let activeRoom: any | null = null
-let currentRooms: any[] = []
+let queuedLength: number | null = null
 let activeResult: Record<string, unknown> | null = null
 let lastHandResult: Record<string, unknown> | null = null
 let settlementPage = 0
@@ -136,6 +136,8 @@ window.addEventListener('resize', resizeGameScene)
 resizeGameScene()
 
 function showScreen(screen: 'auth' | 'lobby' | 'room' | 'game'): void {
+  if (screen !== 'lobby') (ui('join-dialog') as HTMLDialogElement).close()
+  if (screen === 'game' || screen === 'auth') (ui('fairness-footer') as HTMLDialogElement).close()
   const shellMode = screen === 'lobby' || screen === 'room'
   ui('app').classList.toggle('auth-mode', screen === 'auth')
   ui('app').classList.toggle('shell-mode', shellMode)
@@ -230,8 +232,7 @@ function connectLobby(): void {
 function showLobby(): void {
   activeRoom = null
   activeMatchMode = ''
-  ui('queue-btn').style.display = ''
-  ui('queue-cancel-btn').style.display = 'none'
+  setQueue(null)
   showScreen('lobby')
   ui('lobby-user').textContent = activeUser ? t('lobby.user', { username: activeUser.username }) : ''
   renderProfileSummary()
@@ -300,32 +301,26 @@ function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
   render()
 }
 
-function renderRooms(rooms: any[]): void {
-  currentRooms = rooms
-  const list = ui('room-list')
-  list.innerHTML = ''
-  list.classList.toggle('room-list-empty', !rooms.length)
-  if (!rooms.length) { list.textContent = t('lobby.room.empty'); return }
-  for (const room of rooms) {
-    const card = document.createElement('div')
-    card.className = 'room-card'
-    const names = room.seats.map((s: any) => s.name).join(', ')
-    const roomTitle = document.createElement('strong')
-    roomTitle.className = 'room-card-title'
-    roomTitle.textContent = `#${room.id}`
-    const summary = document.createElement('span')
-    summary.textContent = t('lobby.room.summary', {
-      owner: room.owner_name, length: matchLengthLabel(Number(room.length)),
-      mode: t(room.overtime === false ? 'lobby.overtime.quick' : 'lobby.overtime.standard'),
-    })
-    const namesElement = document.createElement('small')
-    namesElement.textContent = names
-    summary.append(document.createElement('br'), namesElement)
-    const button = document.createElement('button')
-    button.textContent = t('common.join')
-    button.onclick = () => send({ type: 'join_room', room_id: room.id })
-    card.append(roomTitle, summary, button)
-    list.appendChild(card)
+function setQueue(length: number | null): void {
+  queuedLength = length
+  ui('queue-cancel-btn').hidden = length === null
+  document.querySelectorAll<HTMLButtonElement>('.match-choice button').forEach(button => {
+    const slot = Number(button.dataset.length)
+    button.disabled = slot === 8 || length !== null
+    button.classList.toggle('is-queued', length === slot)
+  })
+  for (const id of ['create-room-btn', 'join-code-btn']) {
+    ;(ui(id) as HTMLButtonElement).disabled = length !== null
+  }
+}
+
+function renderMatchCounts(counts: Record<string, { waiting: number; playing: number }>): void {
+  for (const length of [1, 4]) {
+    const stats = counts[length]
+    if (!stats) continue
+    ui(`waiting-${length}`).textContent = String(stats.waiting)
+    ui(`playing-${length}`).textContent = String(stats.playing)
+    if (queuedLength === length && stats.waiting) setStatus(message('status.queueWaiting', { size: stats.waiting }))
   }
 }
 
@@ -349,7 +344,7 @@ function renderRoom(room: any): void {
     const card = document.createElement('div')
     card.className = 'seat-card'
     const connection = seat.is_bot || seat.connected ? t('room.connected') : t('room.offline')
-    card.textContent = t('room.seat', { seat: seat.seat, name: seat.name, connection })
+    card.textContent = t('room.seat', { seat: t(windKeys[seat.seat]), name: seat.name, connection })
     card.classList.toggle('is-empty', seat.user_id == null && !seat.is_bot)
     if (seat.user_id != null && seat.user_id === activeUser?.id) {
       card.classList.add('is-self')
@@ -380,8 +375,7 @@ function handleMessage(msg: unknown): void {
       break
     }
     case 'lobby_state': {
-      renderRooms((m['rooms'] as any[]) ?? [])
-      if (ui('room-screen').style.display === 'none' && ui('board').style.display === 'none') showLobby()
+      renderMatchCounts((m.match_counts ?? {}) as Parameters<typeof renderMatchCounts>[0])
       break
     }
     case 'room_state': {
@@ -397,14 +391,12 @@ function handleMessage(msg: unknown): void {
       break
     }
     case 'queue_joined': {
-      ;(ui('queue-btn') as HTMLButtonElement).style.display = 'none'
-      ;(ui('queue-cancel-btn') as HTMLButtonElement).style.display = ''
+      setQueue(Number(m.length))
       setStatus(message('status.queueWaiting', { size: Number(m['size']) }))
       break
     }
     case 'queue_left': {
-      ;(ui('queue-btn') as HTMLButtonElement).style.display = ''
-      ;(ui('queue-cancel-btn') as HTMLButtonElement).style.display = 'none'
+      setQueue(null)
       setStatus(message('status.ready'))
       break
     }
@@ -414,8 +406,7 @@ function handleMessage(msg: unknown): void {
       lastHandResult = null
       activeRatingResult = null
       activeMatchMode = String(m['mode'] ?? '')
-      ui('queue-btn').style.display = ''
-      ui('queue-cancel-btn').style.display = 'none'
+      setQueue(null)
       closeResultOverlay()
       showFairnessProof(m['fairness'])
       const players = m['players'] as Array<{ seat: number; user_id: number | null; name: string; is_bot: boolean; connected?: boolean; score?: number }>
@@ -904,6 +895,7 @@ function handleMessage(msg: unknown): void {
 
     case 'error': {
       const errorMessage = formatApiError(m['message'])
+      if ((ui('join-dialog') as HTMLDialogElement).open) ui('join-error').textContent = errorMessage
       addLog(message('log.error', { message: () => formatApiError(m['message']) }))
       setStatus(message('status.error', { message: () => formatApiError(m['message']) }))
       if (store.phase === 'playing') send({ type: 'resume' })
@@ -2243,7 +2235,6 @@ onLocaleChange(() => {
   applyTranslations()
   ui('lobby-user').textContent = activeUser ? t('lobby.user', { username: activeUser.username }) : ''
   if (authErrorDetail !== undefined) ui('auth-error').textContent = formatApiError(authErrorDetail)
-  if (currentRooms.length || ui('room-list').textContent) renderRooms(currentRooms)
   if (activeRoom) renderRoom(activeRoom)
   renderProfileSummary()
   if ((ui('profile-box') as HTMLDialogElement).open) renderProfileSection()
@@ -2324,17 +2315,26 @@ for (const [boxId, buttonId] of [
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close() })
   dialog.addEventListener('close', () => ui(buttonId).setAttribute('aria-expanded', 'false'))
 }
-ui('queue-btn').addEventListener('click', () => send({ type: 'queue_join', length: matchLength((ui('queue-length') as HTMLSelectElement).value) }))
-ui('queue-cancel-btn').addEventListener('click', () => send({ type: 'queue_leave', length: matchLength((ui('queue-length') as HTMLSelectElement).value) }))
-ui('create-room-btn').addEventListener('click', () => send({
-  type: 'create_room', length: matchLength((ui('room-length') as HTMLSelectElement).value), visibility: 'private',
-}))
-ui('practice-btn').addEventListener('click', () => send({
-  type: 'practice_start', overtime: (ui('practice-overtime') as HTMLSelectElement).value === 'true',
-}))
-ui('join-code-btn').addEventListener('click', () => send({
-  type: 'join_room', code: (ui('join-code') as HTMLInputElement).value.trim(),
-}))
+document.querySelectorAll<HTMLButtonElement>('.match-choice button').forEach(button => {
+  button.onclick = () => send({ type: 'queue_join', length: matchLength(button.dataset.length!) })
+})
+ui('queue-cancel-btn').onclick = () => {
+  if (queuedLength) send({ type: 'queue_leave', length: queuedLength as MatchLength })
+}
+ui('create-room-btn').onclick = () => send({ type: 'create_room', length: 1, visibility: 'private' })
+for (const [trigger, id] of [['join-code-btn', 'join-dialog'], ['fairness-btn', 'fairness-footer']]) {
+  const dialog = ui(id) as HTMLDialogElement
+  ui(trigger).onclick = () => {
+    ui('join-error').textContent = ''
+    dialog.showModal()
+  }
+  dialog.querySelector<HTMLButtonElement>('.dialog-close')!.onclick = () => dialog.close()
+}
+ui('join-form').onsubmit = event => {
+  event.preventDefault()
+  ui('join-error').textContent = ''
+  send({ type: 'join_room', code: (ui('join-code') as HTMLInputElement).value.trim() })
+}
 ui('save-config-btn').addEventListener('click', () => {
   send({ type: 'set_room_config', length: matchLength((ui('config-length') as HTMLSelectElement).value),
     bots: {}, no_elimination: (ui('config-no-elimination') as HTMLInputElement).checked,

@@ -1,11 +1,15 @@
 """Versioned, reproducible walls and persistent server-key commitments."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import time
+from collections.abc import Callable
+from functools import lru_cache
 
 import db
 
@@ -13,15 +17,48 @@ import db
 VERSION = 'imr-hmac-sha256-v1'
 
 
-def _current_key(conn) -> dict:
+_KMS_PREFIX = 'kms:v1:'
+_CONTEXT = {'purpose': 'imr-wall-v1'}
+
+
+def _kms(arn: str):
+    import boto3
+    return boto3.client('kms', region_name=arn.split(':')[3])
+
+
+@lru_cache(maxsize=1)
+def _decrypt(arn: str, stored: str, fingerprint: str) -> str:
+    if not arn:
+        raise RuntimeError('Encrypted wall key requires IMR_WALL_KMS_ARN')
+    data = _kms(arn).decrypt(KeyId=arn, EncryptionContext=_CONTEXT,
+                             CiphertextBlob=base64.b64decode(stored[len(_KMS_PREFIX):], validate=True))
+    raw = data['Plaintext']
+    if len(raw) != 32 or hashlib.sha256(raw).hexdigest() != fingerprint:
+        raise RuntimeError('Invalid wall key fingerprint')
+    return raw.hex()
+
+
+def _current_key(conn, *, retiring=False) -> dict:
+    arn = os.environ.get('IMR_WALL_KMS_ARN', '')
     row = conn.execute('SELECT * FROM fairness_keys WHERE retired_at IS NULL').fetchone()
     if row is None:
         secret = secrets.token_bytes(32)
         key = {'hash': hashlib.sha256(secret).hexdigest(), 'secret': secret.hex(), 'created_at': time.time()}
+        stored = key['secret']
+        if arn:
+            blob = _kms(arn).encrypt(KeyId=arn, EncryptionContext=_CONTEXT, Plaintext=secret)['CiphertextBlob']
+            stored = _KMS_PREFIX + base64.b64encode(blob).decode('ascii')
+            # Verify decryption before committing or publishing the previous key.
+            _decrypt(arn, stored, key['hash'])
         conn.execute('INSERT INTO fairness_keys VALUES (?, ?, ?, NULL)',
-                     (key['hash'], key['secret'], key['created_at']))
+                     (key['hash'], stored, key['created_at']))
         return key
-    return dict(row)
+    key = dict(row)
+    if key['secret'].startswith(_KMS_PREFIX):
+        key['secret'] = _decrypt(arn, key['secret'], key['hash'])
+    elif arn and not retiring:
+        raise RuntimeError('Rotate the legacy wall key before enabling KMS')
+    return key
 
 
 def public_keys() -> dict:
@@ -34,15 +71,27 @@ def public_keys() -> dict:
     return {'current': {'hash': key['hash'], 'created_at': key['created_at']}, 'history': history}
 
 
-def rotate_key() -> dict:
+class StaleKeyError(ValueError):
+    """The key changed after the administrator reviewed its fingerprint."""
+
+
+def rotate_key(*, expected_hash: str | None = None,
+               audit: Callable | None = None) -> dict:
+    """Serialize rotation with match creation and commit its audit record atomically."""
     with db._connect() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        old = _current_key(conn)
+        old = _current_key(conn, retiring=True)
+        if expected_hash is not None and old['hash'] != expected_hash:
+            raise StaleKeyError('The current key has changed.')
         if conn.execute("SELECT 1 FROM fairness_matches WHERE status = 'playing' LIMIT 1").fetchone():
             raise ValueError('Cannot rotate: matches are still playing. Finish them first; restart the server to close interrupted matches.')
-        conn.execute('UPDATE fairness_keys SET retired_at = ? WHERE hash = ?', (time.time(), old['hash']))
+        conn.execute('UPDATE fairness_keys SET retired_at = ?, secret = ? WHERE hash = ?',
+                     (time.time(), old['secret'], old['hash']))
         new = _current_key(conn)
-    return {'previous_hash': old['hash'], 'current_hash': new['hash']}
+        result = {'previous_hash': old['hash'], 'current_hash': new['hash']}
+        if audit is not None:
+            audit(conn, result)
+    return result
 
 
 def begin_match(match_id: str, seats: list[dict]) -> tuple[str, dict]:

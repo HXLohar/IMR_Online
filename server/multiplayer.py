@@ -346,7 +346,17 @@ class Lobby:
 
     def snapshot(self) -> dict:
         test_room = self.rooms.get(TEST_ROOM_ID)
-        return {'type': 'lobby_state', 'rooms': [test_room.view()] if test_room else []}
+        counts = {str(length): {'waiting': len(queue), 'playing': 0}
+                  for length, queue in self.queues.items()}
+        for match in self.matches.values():
+            if match.mode == 'matchmaking' and not match.finished:
+                counts[str(match.length)]['playing'] += len(match.user_ids())
+        return {'type': 'lobby_state', 'rooms': [test_room.view()] if test_room else [],
+                'match_counts': counts}
+
+    def queued_length(self, user_id: int) -> int | None:
+        return next((length for length, queue in self.queues.items()
+                     if any(uid == user_id for uid, _ in queue)), None)
 
     async def notify_lobby(self) -> None:
         # The application broadcasts this to currently connected users.
@@ -360,6 +370,9 @@ class Lobby:
 
     async def connect_user(self, user_id: int) -> None:
         self.connected_users.add(user_id)
+        length = self.queued_length(user_id)
+        if length:
+            await self.send_user(user_id, {'type': 'queue_joined', 'length': length, 'size': len(self.queues[length])})
         room = self.room_for(user_id)
         if room is None:
             return
@@ -388,7 +401,7 @@ class Lobby:
         await self.notify_room(room)
 
     async def create_room(self, user_id: int, username: str, length: int, visibility: str) -> Room:
-        if user_id in self.user_room or user_id in self.user_match:
+        if user_id in self.user_room or user_id in self.user_match or self.queued_length(user_id):
             raise ValueError('Already in a room')
         if length not in (1, 4, 8):
             raise ValueError('Invalid room settings')
@@ -404,7 +417,7 @@ class Lobby:
         return room
 
     async def start_practice(self, user_id: int, username: str, overtime: bool = True) -> Match:
-        if user_id in self.user_room or user_id in self.user_match:
+        if user_id in self.user_room or user_id in self.user_match or self.queued_length(user_id):
             raise ValueError('Already in a room')
         seats = [
             Seat(user_id, username),
@@ -433,7 +446,7 @@ class Lobby:
         return match
 
     async def join_room(self, user_id: int, username: str, room_id: str | None = None, code: str | None = None) -> Room:
-        if user_id in self.user_room or user_id in self.user_match:
+        if user_id in self.user_room or user_id in self.user_match or self.queued_length(user_id):
             raise ValueError('Already in a room')
         room = next((r for r in self.rooms.values() if (room_id and r.id == room_id) or (code and r.code == code)), None)
         if room is None:
@@ -492,6 +505,7 @@ class Lobby:
     async def leave_queue(self, user_id: int, length: int) -> None:
         self.queues.get(length, [])[:] = [(uid, name) for uid, name in self.queues.get(length, []) if uid != user_id]
         await self.send_user(user_id, {'type': 'queue_left', 'length': length})
+        await self.notify_lobby()
 
     async def start_room(self, user_id: int) -> Match:
         room = self._owned_room(user_id)
@@ -508,12 +522,14 @@ class Lobby:
         return match
 
     async def queue(self, user_id: int, username: str, length: int) -> Match | None:
-        if length not in self.queues or user_id in self.user_room or user_id in self.user_match:
+        if (length not in (1, 4) or user_id in self.user_room or user_id in self.user_match
+                or self.queued_length(user_id) not in (None, length)):
             raise ValueError('Invalid queue request')
         if not any(uid == user_id for uid, _ in self.queues[length]):
             self.queues[length].append((user_id, username))
         if len(self.queues[length]) < 4:
             await self.send_user(user_id, {'type': 'queue_joined', 'length': length, 'size': len(self.queues[length])})
+            await self.notify_lobby()
             return None
         users = self.queues[length][:4]
         del self.queues[length][:4]
@@ -523,16 +539,19 @@ class Lobby:
         for uid, _ in users:
             self.user_match[uid] = match.id
         await match.start()
+        await self.notify_lobby()
         return match
 
     def _make_match(self, mode: str, length: int, seats: list[Seat], overtime: bool = True) -> Match:
         return Match(uuid.uuid4().hex, mode, length, seats, self.send_user, self.broadcast_users, self._match_finished, overtime)
 
     async def _match_finished(self, match_id: str, user_ids: list[int]) -> None:
-        self.matches.pop(match_id, None)
+        match = self.matches.pop(match_id, None)
         for uid in user_ids:
             if self.user_match.get(uid) == match_id:
                 self.user_match.pop(uid, None)
+        if match and match.mode == 'matchmaking':
+            await self.notify_lobby()
 
     def _owned_room(self, user_id: int) -> Room:
         room_id = self.user_room.get(user_id)

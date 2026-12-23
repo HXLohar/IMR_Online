@@ -500,8 +500,34 @@
     .shell-heading h1 { margin-bottom: 7px; color: #fff8e6; font-size: clamp(28px, 4vw, 42px); }
     .shell-heading p { max-width: 620px; color: #afc2b5; line-height: 1.65; }
     .shell-kicker { margin-bottom: 6px; color: #d7b96d !important; font-size: 11px; font-weight: 700; letter-spacing: .2em; }
-    .lobby-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, .9fr); gap: 18px; }
-    .lobby-column { display: grid; align-content: start; gap: 18px; min-width: 0; }
+    #lobby-screen { max-width: 940px; }
+    #lobby-screen .quick-match-panel, #lobby-screen .lobby-room { padding: clamp(20px, 3vw, 30px); }
+    @media (max-height: 760px) {
+      #lobby-screen { padding-top: 14px; padding-bottom: 14px; }
+      #lobby-screen .shell-heading h1 { font-size: 32px; }
+    }
+    @media (max-width: 470px) {
+      .shell-user button { padding: 6px 7px; }
+      .shell-user { gap: 5px; }
+    }
+    .lobby-layout { display: grid; gap: 18px; }
+    .match-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .match-grid, .room-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 2vw, 22px); margin-top: 20px; }
+    .room-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .match-choice button.primary-action { width: 100%; min-height: 76px; font-size: clamp(16px, 2vw, 22px); font-weight: 750; }
+    .match-choice button:disabled { background: #30463c; color: #a3b7aa; opacity: 1; border: 1px solid #486253; }
+    .match-choice button.is-queued { background: #f0d98f; color: #172a1c; box-shadow: 0 0 0 3px #d7b96d55; }
+    .match-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-top: 12px; font-size: 13px; color: #c6d6c9; }
+    .match-stats b { color: #fff8e6; font-variant-numeric: tabular-nums; }
+    .room-choices button { min-height: 54px; font-size: 17px; }
+    #join-error { color: #ffcaca; }
+    #join-dialog, #fairness-footer { margin: auto; width: min(440px, 92vw); }
+    #join-dialog::backdrop, #fairness-footer::backdrop { background: #020c09bb; }
+    @media(max-width: 560px) {
+      .match-choice button.primary-action { padding: 8px 3px; min-height: 60px; }
+      .match-stats { display: grid; text-align: center; font-size: 12px; }
+      #lobby-screen .quick-match-panel, #lobby-screen .lobby-room { padding: 18px; }
+    }
     .shell-panel {
       min-width: 0;
       padding: 22px;
@@ -544,25 +570,6 @@
     button.ghost-action:hover:not(:disabled) { background: rgba(255, 255, 255, .07); }
     button.danger-action { color: #ffcaca; background: rgba(128, 35, 35, .24); border: 1px solid rgba(255, 130, 130, .36); }
     button.danger-action:hover:not(:disabled) { background: rgba(153, 43, 43, .44); }
-    .room-list-panel { min-height: 250px; }
-    #room-list { display: grid; gap: 10px; }
-    #room-list.room-list-empty {
-      min-height: 138px;
-      place-items: center;
-      padding: 24px;
-      color: #91a79a;
-      text-align: center;
-      border: 1px dashed rgba(150, 178, 158, .3);
-      border-radius: 12px;
-    }
-    .room-card {
-      margin: 0;
-      padding: 13px 14px;
-      background: rgba(255, 255, 255, .035);
-      border-color: rgba(132, 169, 139, .28);
-    }
-    .room-card small { color: #91a79a; }
-    .private-room-form { display: grid; gap: 10px; }
     .profile-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
     .profile-stat { padding: 12px; background: rgba(255, 255, 255, .045); border-radius: 10px; }
     .profile-stat span { display: block; color: #8fa597; font-size: 11px; }
@@ -1528,7 +1535,7 @@
     .game-mode #action-menu .choice-tiles .small-tile { width: 22px; height: 31px; }
     .game-mode #player-area > .player-info > #action-menu .menu-cancel { align-self: center; margin: 0; min-width: 112px; height: 80px; min-height: 80px; font-size: 16px; }
 
-    #fairness-footer { width: 100%; max-width: 1200px; padding: 24px 18px; color: #d9e4db; background: #0b1915; }
+    #fairness-footer { width: min(620px,92vw); padding: 24px 18px; color: #d9e4db; background: #0b1915; }
     #fairness-footer code, #fairness-footer pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
     #fairness-footer nav { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
     #fairness-footer a { display: inline-block; padding: 8px 16px; border-radius: 6px; color: #fff; background: #2a6a2a; text-decoration: none; }
@@ -1554,6 +1561,7 @@
           <button id="profile-btn" class="ghost-action" aria-controls="profile-box" aria-expanded="false" data-i18n="common.profile">個人資料</button>
           <button id="achievements-btn" class="ghost-action" aria-controls="achievements-box" aria-expanded="false" data-i18n="common.achievements">成就</button>
           <button id="fans-btn" class="ghost-action" aria-controls="fans-box" aria-expanded="false" data-i18n="common.fans">番種表</button>
+          <button id="fairness-btn" class="ghost-action" aria-haspopup="dialog" data-i18n="fairness.title">公平性</button>
           <button id="logout-btn" class="danger-action" data-i18n="common.logout">登出</button>
         </div>
       </div>
@@ -1604,59 +1612,45 @@
         <p data-i18n="lobby.subtitle">選擇一場牌局，或建立自己的牌桌。</p>
       </div>
       <div class="lobby-layout">
-        <div class="lobby-column">
-          <article class="shell-panel quick-match-panel">
+        <article class="shell-panel quick-match-panel">
+          <div class="match-header">
             <h2 data-i18n="lobby.queue.title">快速配桌</h2>
-            <p class="panel-description" data-i18n="lobby.queue.description">選擇牌局長度，我們會替你找到三位牌友。</p>
-            <div class="form-row">
-              <div class="form-field">
-                <label for="queue-length" data-i18n="lobby.lengthLabel">牌局長度</label>
-                <select id="queue-length"><option value="1" data-i18n="common.oneHand">1 局</option><option value="4" data-i18n="common.oneRound">1 圈（4 局）</option><option value="8" data-i18n="common.twoRounds">2 圈（8 局）</option></select>
-              </div>
-              <button id="queue-btn" class="primary-action" data-i18n="lobby.queue.find">尋找牌友</button>
-              <button id="queue-cancel-btn" class="danger-action" data-i18n="lobby.queue.cancel" style="display:none">取消排隊</button>
+            <button id="queue-cancel-btn" class="danger-action" data-i18n="lobby.queue.cancel" hidden>取消排隊</button>
+          </div>
+          <div class="match-grid">
+            <div class="match-choice">
+              <button class="primary-action" data-length="1" data-i18n="lobby.single"></button>
+              <div class="match-stats"><span><span data-i18n="lobby.waiting"></span> <b id="waiting-1">–</b></span>
+                <span><span data-i18n="lobby.playing"></span> <b id="playing-1">–</b></span></div>
             </div>
-          </article>
-          <article class="shell-panel practice-panel">
-            <h2 data-i18n="lobby.practice.title">練習模式</h2>
-            <p class="panel-description" data-i18n="lobby.practice.description">和三位自動摸打的機器人對戰，不計入正式戰績。</p>
-            <div class="form-field">
-              <label for="practice-overtime" data-i18n="lobby.overtimeLabel">對局規則</label>
-              <select id="practice-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select>
+            <div class="match-choice">
+              <button class="primary-action" data-length="4" data-i18n="lobby.round"></button>
+              <div class="match-stats"><span><span data-i18n="lobby.waiting"></span> <b id="waiting-4">–</b></span>
+                <span><span data-i18n="lobby.playing"></span> <b id="playing-4">–</b></span></div>
             </div>
-            <button id="practice-btn" class="ghost-action" data-i18n="lobby.practice.start">開始練習</button>
-          </article>
-          <article class="shell-panel room-list-panel">
-            <h2 data-i18n="lobby.room.listTitle">房間列表</h2>
-            <p class="panel-description" data-i18n="lobby.room.listDescription">加入內測房間，或使用牌友分享的私人代碼。</p>
-            <div id="room-list"></div>
-          </article>
-        </div>
-        <aside class="lobby-column">
-          <article class="shell-panel">
-            <h2 data-i18n="lobby.room.createTitle">建立房間</h2>
-            <p class="panel-description" data-i18n="lobby.room.createDescription">自訂牌局長度和房間類型。</p>
-            <div class="private-room-form">
-              <div class="form-field">
-                <label for="room-length" data-i18n="lobby.lengthLabel">牌局長度</label>
-                <select id="room-length"><option value="1" data-i18n="common.oneHand">1 局</option><option value="4" data-i18n="common.oneRound">1 圈（4 局）</option><option value="8" data-i18n="common.twoRounds">2 圈（8 局）</option></select>
-              </div>
-              <button id="create-room-btn" class="secondary-action" data-i18n="lobby.room.create">建立房間</button>
+            <div class="match-choice">
+              <button class="primary-action" data-length="8" data-i18n="lobby.double" disabled></button>
+              <div class="match-stats"><span data-i18n="lobby.closed"></span></div>
             </div>
-          </article>
-          <article class="shell-panel">
-            <h2 data-i18n="lobby.room.joinTitle">加入私人房間</h2>
-            <p class="panel-description" data-i18n="lobby.room.joinDescription">輸入牌友分享的邀請代碼。</p>
-            <div class="private-room-form">
-              <label class="form-field" for="join-code">
-                <span data-i18n="lobby.room.codeLabel">邀請代碼</span>
-                <input id="join-code" data-i18n-placeholder="lobby.room.joinCodePlaceholder" placeholder="輸入私人房間代碼" />
-              </label>
-              <button id="join-code-btn" class="secondary-action" data-i18n="lobby.room.join">加入房間</button>
-            </div>
-          </article>
-        </aside>
+          </div>
+        </article>
+        <article class="shell-panel lobby-room">
+          <h2 data-i18n="lobby.rooms">房間</h2>
+          <div class="room-choices">
+            <button id="create-room-btn" class="secondary-action" data-i18n="lobby.room.create">建立房間</button>
+            <button id="join-code-btn" class="ghost-action" aria-haspopup="dialog" data-i18n="lobby.room.join">加入房間</button>
+          </div>
+        </article>
       </div>
+      <dialog id="join-dialog" class="shell-panel">
+        <div class="profile-section-header"><h2 data-i18n="lobby.room.join"></h2><button class="ghost-action dialog-close" data-i18n-aria-label="common.close">×</button></div>
+        <form id="join-form" class="form-field">
+          <label for="join-code" data-i18n="lobby.room.codeLabel"></label>
+          <input id="join-code" required autofocus pattern=".*\S.*" autocomplete="off" data-i18n-placeholder="lobby.room.joinCodePlaceholder" />
+          <p id="join-error" role="alert"></p>
+          <button class="primary-action" data-i18n="lobby.room.join"></button>
+        </form>
+      </dialog>
       <div id="lobby-error" role="alert" aria-live="polite"></div>
     </section>
     <dialog id="account-email-dialog" class="shell-panel" aria-labelledby="account-email-title">
@@ -1850,7 +1844,8 @@
       <div id="log"></div>
     </div>
   </div>
-  <footer id="fairness-footer">
+  <dialog id="fairness-footer" class="shell-panel">
+    <div class="profile-section-header"><h2 data-i18n="fairness.title"></h2><button class="ghost-action dialog-close" data-i18n-aria-label="common.close">×</button></div>
     <p data-i18n="fairness.currentHash">目前伺服器密鑰 SHA-256</p>
     <code id="fairness-key-hash" aria-live="polite">…</code>
     <nav aria-label="Fairness">
@@ -1859,7 +1854,7 @@
       <a id="fairness-verify-link" href="/fairness.html?view=verify" target="_blank" rel="noopener noreferrer" data-i18n="fairness.verify">驗證對局</a>
     </nav>
     <details id="fairness-proof-box" hidden><summary data-i18n="fairness.proof">本局驗證資料</summary><pre id="fairness-proof"></pre></details>
-  </footer>
+  </dialog>
   <div id="result-overlay" class="hidden">
     <div id="result-box">
       <h2 id="result-title" data-i18n="result.handSettlement">結算</h2>

@@ -1,7 +1,7 @@
 import { store } from '../state/store'
 import type { TenpaiDetails } from '../state/store'
 import { sortTiles } from '../tiles'
-import { onLocaleChange, resolveMessage, t, type LocalizedMessage, type TranslationKey } from '../i18n'
+import { onLocaleChange, resolveMessage, t, windKeys, type LocalizedMessage, type TranslationKey } from '../i18n'
 import { renderCall } from './call'
 import { makeTile } from './tile'
 export { makeTile } from './tile'
@@ -250,8 +250,7 @@ function renderPlayerInfo(section: HTMLElement, seat: number, relation: string):
   name.textContent = player?.name ?? t('seat.waiting')
   if (!player) { details.textContent = relation; return }
   const connection = player.is_bot || player.connected !== false ? t('board.playerConnected') : t('board.playerOffline')
-  const windKeys: TranslationKey[] = ['wind.east', 'wind.south', 'wind.west', 'wind.north']
-  const wind = windKeys[seat] ? t(windKeys[seat]) : t('seat.number', { seat })
+  const wind = t(windKeys[(seat - store.dealer + 4) % 4])
   details.textContent = t('board.playerMeta', { wind, relation, score: player.score ?? 0, connection })
 }
 

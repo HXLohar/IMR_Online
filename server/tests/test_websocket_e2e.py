@@ -30,9 +30,13 @@ def test_four_websocket_players_start_a_match(tmp_path, monkeypatch):
             assert socket.receive_json()['type'] == 'session'
             assert socket.receive_json()['type'] == 'lobby_state'
 
-        for socket in sockets[:3]:
+        for count, socket in enumerate(sockets[:3], 1):
             socket.send_json({'type': 'queue_join', 'length': 1})
             assert socket.receive_json()['type'] == 'queue_joined'
+            for observer in sockets:
+                stats = observer.receive_json()['match_counts']
+                assert stats['1'] == {'waiting': count, 'playing': 0}
+                assert stats['4'] == {'waiting': 0, 'playing': 0}
 
         sockets[3].send_json({'type': 'queue_join', 'length': 1})
         started = [socket.receive_json() for socket in sockets]

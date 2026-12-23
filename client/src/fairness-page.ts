@@ -1,24 +1,19 @@
 import { FAIRNESS_VERSION, generateWall, parseContext, type FairnessContext, type FairnessPlayer } from './fairness-algorithm'
-import { applyTranslations, formatDateTime, getLocale, onLocaleChange, setLocale, t } from './i18n'
+import { applyTranslations, windKeys, formatDateTime, getLocale, onLocaleChange, setLocale, t } from './i18n'
 import { makeTile } from './render/tile'
 
 const element = (id: string): HTMLElement => document.getElementById(id)!
 const field = (id: string): HTMLInputElement => element(id) as HTMLInputElement
 const errorBox = element('error')
-const tileView = element('tile-view') as HTMLSelectElement
 const historyMode = new URLSearchParams(location.search).get('view') === 'history'
 element(historyMode ? 'history' : 'verify').hidden = false
-const playerTypes = ['human', 'efficiency', 'auto_call', 'discard_only']
-for (let seat = 0; seat < 4; seat++) {
+let imported: FairnessContext | null = null
+for (let wind = 0; wind < 4; wind++) {
   const group = document.createElement('fieldset')
-  group.innerHTML = `<legend data-seat="${seat}"></legend>
-    <div class="row"><label><span data-i18n="fairness.userId"></span><input id="user-${seat}" type="number" required min="1" step="1" /></label>
-    <label><span data-i18n="fairness.count"></span><input id="count-${seat}" type="number" required min="0" step="1" value="0" /></label>
-    <label><span data-i18n="fairness.playerType"></span><select id="bot-${seat}">${playerTypes.map(type => `<option value="${type}" data-i18n="fairness.${type}"></option>`).join('')}</select></label></div>`
+  group.innerHTML = `<legend data-i18n="${windKeys[wind]}"></legend>
+    <div class="row"><label><span data-i18n="fairness.userId"></span><input id="user-${wind}" type="number" required min="1" step="1" /></label>
+    <label><span data-i18n="fairness.count"></span><input id="count-${wind}" type="number" required min="0" step="1" value="0" /></label></div>`
   element('players').append(group)
-  element(`bot-${seat}`).addEventListener('change', () => {
-    field(`user-${seat}`).disabled = field(`bot-${seat}`).value !== 'human'
-  })
 }
 
 let historyData: Array<{ hash: string; secret: string; created_at: number; retired_at: number }> = []
@@ -31,16 +26,22 @@ function showError(key: string): void {
   errorBox.textContent = t(key)
 }
 
-function addResult(parent: HTMLElement, label: string, value: string | string[]): void {
+function addResult(parent: HTMLElement, label: string, value: string | string[], draw?: string): void {
   const heading = document.createElement('h2')
   heading.textContent = label
-  const images = Array.isArray(value) && tileView.value === 'images'
-  const content = document.createElement(images ? 'div' : 'pre')
-  if (images) {
+  const content = document.createElement(Array.isArray(value) ? 'div' : 'pre')
+  if (Array.isArray(value)) {
     content.className = 'fairness-tiles'
     content.append(...value.map(tile => makeTile(tile)))
+    if (draw) {
+      const extra = document.createElement('span')
+      extra.className = 'dealer-draw'
+      extra.title = t('fairness.dealerDraw')
+      extra.append('+', makeTile(draw))
+      content.append(extra)
+    }
   } else {
-    content.textContent = Array.isArray(value) ? value.join(' ') : value
+    content.textContent = value
   }
   parent.append(heading, content)
 }
@@ -50,7 +51,6 @@ function render(): void {
   const title = t(historyMode ? 'fairness.history' : 'fairness.verify')
   element('page-title').textContent = title
   document.title = `${title} | IMR Online`
-  document.querySelectorAll<HTMLElement>('[data-seat]').forEach(el => { el.textContent = t('fairness.seat', { seat: el.dataset.seat! }) })
   errorBox.textContent = errorKey ? t(errorKey) : ''
   if (historyMode) {
     const history = element('history')
@@ -69,7 +69,6 @@ function render(): void {
   const result = element('verification-output')
   result.replaceChildren()
   result.hidden = !output
-  element('tile-view-control').hidden = !output
   if (output && outputContext) {
     const status = document.createElement('p')
     status.setAttribute('role', 'status')
@@ -77,10 +76,11 @@ function render(): void {
     result.append(status)
     addResult(result, t('fairness.hash'), output.keyHash)
     addResult(result, t('fairness.wallHash'), output.wallHash)
-    output.hands.forEach((hand, seat) => addResult(result, t('fairness.seat', { seat }), hand))
-    addResult(result, `${t('fairness.seat', { seat: outputContext.dealer })} · ${t('fairness.dealerDraw')}`, [output.dealerDraw])
+    for (let wind = 0; wind < 4; wind++) {
+      const seat = (outputContext.dealer + wind) % 4
+      addResult(result, t(windKeys[wind]), output.hands[seat], wind === 0 ? output.dealerDraw : undefined)
+    }
     addResult(result, t('fairness.wall'), output.wall)
-    addResult(result, t('fairness.physical'), output.order.join(' '))
   }
 }
 
@@ -88,14 +88,16 @@ function fillProof(raw: unknown): void {
   const c = parseContext(raw)
   field('match-id').value = c.match_id
   field('hand-number').value = String(c.hand)
-  field('dealer-seat').value = String(c.dealer)
+  imported = c
   field('expected-key-hash').value = c.server_key_hash ?? ''
   field('expected-wall-hash').value = c.wall_hash ?? ''
   for (const p of c.players) {
-    field(`user-${p.seat}`).value = p.user_id === null ? '' : String(p.user_id)
-    field(`user-${p.seat}`).disabled = p.bot !== null
-    field(`count-${p.seat}`).value = String(p.games_played)
-    field(`bot-${p.seat}`).value = p.bot ?? 'human'
+    const wind = (p.seat - c.dealer + 4) % 4
+    const user = field(`user-${wind}`)
+    user.value = p.user_id === null ? '' : String(p.user_id)
+    user.disabled = p.bot !== null
+    user.placeholder = p.bot ?? ''
+    field(`count-${wind}`).value = String(p.games_played)
   }
   field('server-key').value = historyData.find(key => key.hash === c.server_key_hash)?.secret ?? ''
   output = null
@@ -117,13 +119,17 @@ element('verify-form').addEventListener('submit', async event => {
   button.disabled = true
   try {
     if (!crypto.subtle) throw new Error('fairness.cryptoRequired')
+    const hand = Number(field('hand-number').value)
+    // Manual inputs are wind-relative. Keep the original seat order for verification.
+    const dealer = imported?.hand === hand ? imported.dealer : (hand - 1) % 4
     const players: FairnessPlayer[] = Array.from({ length: 4 }, (_, seat) => {
-      const type = field(`bot-${seat}`).value
-      return { seat, user_id: type === 'human' ? Number(field(`user-${seat}`).value) : null,
-        games_played: Number(field(`count-${seat}`).value), bot: type === 'human' ? null : type as FairnessPlayer['bot'] }
+      const wind = (seat - dealer + 4) % 4
+      const user = field(`user-${wind}`)
+      const bot = user.disabled && imported ? imported.players[(imported.dealer + wind) % 4].bot : null
+      return { seat, user_id: bot ? null : Number(user.value), games_played: Number(field(`count-${wind}`).value), bot }
     })
     outputContext = parseContext({ version: FAIRNESS_VERSION, match_id: field('match-id').value,
-      hand: Number(field('hand-number').value), dealer: Number(field('dealer-seat').value), players,
+      hand, dealer, players,
       server_key_hash: field('expected-key-hash').value.toLowerCase() || undefined,
       wall_hash: field('expected-wall-hash').value.toLowerCase() || undefined })
     output = await generateWall(field('server-key').value.trim(), outputContext)
@@ -134,7 +140,13 @@ element('verify-form').addEventListener('submit', async event => {
 })
 
 const language = element('language-select') as HTMLSelectElement
-tileView.addEventListener('change', render)
+field('match-id').addEventListener('input', () => {
+  imported = null
+  for (let i = 0; i < 4; i++) {
+    field(`user-${i}`).disabled = false
+    field(`user-${i}`).placeholder = ''
+  }
+})
 language.value = getLocale()
 language.addEventListener('change', () => {
   const next = language.value
