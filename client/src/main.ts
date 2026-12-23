@@ -1,7 +1,11 @@
+import { simplifiedFanCharacters, matchesFanSearch } from './fan-search'
+import { fanExampleTags } from './fan-example'
 import { connect, onMessage, send } from './net/ws'
-import { store, updateStore, type WaitOption } from './state/store'
-import { renderBoard, setStatus, addLog, exportLog } from './render/board'
-import { renderControls, initKeyboardShortcuts, resetTurnToggles } from './render/controls'
+import { store, updateStore, type WaitOption, type TenpaiDetails, type TenpaiWait, type DeclaredWaitMark } from './state/store'
+import { renderBoard, makeTile, setStatus, addLog, exportLog } from './render/board'
+import { makeCallStr, renderCall, replaceTripletWithUpgradedQuad } from './render/call'
+import { sortTiles } from './tiles'
+import { renderControls, initKeyboardShortcuts, resetTurnToggles, initActionPreferences, applyAutomaticActions, resetActionPreferences } from './render/controls'
 import type { ClaimType, MatchLength } from './protocol/messages'
 import { initFairnessFooter, showFairnessProof } from './fairness-footer'
 import {
@@ -10,13 +14,45 @@ import {
 } from './i18n'
 
 let activeUser: { id: number; username: string } | null = null
+interface ProfileWinFan {
+  id?: number
+  name_c?: string
+  name_e?: string
+  value?: number
+  base_value?: number
+  level?: number
+}
+interface ProfileWin {
+  match_id: string
+  finished_at: number
+  win_type: string
+  overtime: boolean
+  hand: string[]
+  calls: string[]
+  winning_tile: string
+  fans: ProfileWinFan[]
+  base_score: number
+  multiplier: number
+  score: number
+}
 interface ProfileSummary {
+  rating: number
+  total_exp: number
+  level: number
+  level_start_exp: number
+  next_level_exp: number | null
+  level_progress: number
   games: number
   wins: number
   draws: number
   losses: number
   win_rate: number
   average_score: number
+  hands: number
+  rounds: number
+  ron_wins: number
+  tsumo_wins: number
+  top_wins: ProfileWin[]
 }
 interface ReplaySummary {
   id: string
@@ -25,12 +61,56 @@ interface ReplaySummary {
   finished_at: number
   score: number
   rank: number
+  rating_delta_tenths: number | null
 }
 let activeProfile: ProfileSummary | null = null
 let activeReplays: ReplaySummary[] = []
 let activeRoom: any | null = null
 let currentRooms: any[] = []
 let activeResult: Record<string, unknown> | null = null
+let lastHandResult: Record<string, unknown> | null = null
+let activeWinnerIndex = 0
+let resultArrowMarkerId = 0
+let activeMatchMode = ''
+let resultCountdown: ReturnType<typeof setTimeout> | null = null
+let resultCountdownSeconds = 0
+let matchExpEarned = 0
+interface ExpSource {
+  type: 'win' | 'tsumo_bonus' | 'mangan_bonus' | 'daily_bonus' | 'first_fan'
+  score?: number
+  multiplier?: number
+  earned: number
+  fan_name?: string
+  fan_name_e?: string
+}
+let matchExpSources: ExpSource[] = []
+interface RatingResult {
+  before_tenths: number
+  process_tenths: number
+  rank_tenths: number
+  floor_tenths: number
+  delta_tenths: number
+  after_tenths: number
+}
+let activeRatingResult: RatingResult | null = null
+interface Achievement { id: string; reward: number; unlocked_at: number | null; claimed_at: number | null }
+interface FanExample {
+  calls: string[]; hand: string[]; winning_tile: string; self_drawn: boolean; notes: string
+}
+interface FanEntry {
+  id: number; name_c: string; name_e: string; value: number; level: number; count: number
+  regular_count: number; overtime_count: number; players: number
+  desc_c?: string; desc_e?: string; hand_format?: string; example?: FanExample | null
+}
+interface FanLevelStats { some: number; all: number }
+type FanWinFilter = 'all' | 'won' | 'unwon'
+let activeAchievements: Achievement[] = []
+let activeFans: FanEntry[] = []
+let activeFanPlayerCount = 0
+let activeFanLevelStats: Record<number, FanLevelStats> = {}
+let activeFanWinFilter: FanWinFilter = 'all'
+let activeFanLevel: number | null = null
+let activeFanSearch = ''
 let connected = false
 type AuthMode = 'login' | 'register'
 let authMode: AuthMode = location.hash === '#register' ? 'register' : 'login'
@@ -67,14 +147,17 @@ function showScreen(screen: 'auth' | 'lobby' | 'room' | 'game'): void {
   ui('board').style.display = screen === 'game' ? '' : 'none'
   const profileButton = ui('profile-btn') as HTMLButtonElement
   profileButton.disabled = screen !== 'lobby'
-  if (screen !== 'lobby') {
-    ui('profile-box').style.display = 'none'
-    profileButton.setAttribute('aria-expanded', 'false')
-  }
+  ;(ui('achievements-btn') as HTMLButtonElement).disabled = screen !== 'lobby'
+  ;(ui('fans-btn') as HTMLButtonElement).disabled = screen !== 'lobby'
+  if (screen !== 'lobby') closeLobbyPanels()
+  ui('fans-decision').hidden = true
 }
 
 function showAuth(mode: AuthMode, pushHistory = true): void {
   authMode = mode
+  ui('auth-email-field').hidden = mode !== 'register'
+  ;(ui('auth-email') as HTMLInputElement).disabled = mode !== 'register'
+  ui('forgot-password').hidden = mode !== 'login' 
   const hash = mode === 'register' ? '#register' : '#login'
   if (pushHistory && location.hash !== hash) history.pushState(null, '', hash)
   showScreen('auth')
@@ -146,6 +229,9 @@ function connectLobby(): void {
 
 function showLobby(): void {
   activeRoom = null
+  activeMatchMode = ''
+  ui('queue-btn').style.display = ''
+  ui('queue-cancel-btn').style.display = 'none'
   showScreen('lobby')
   ui('lobby-user').textContent = activeUser ? t('lobby.user', { username: activeUser.username }) : ''
   renderProfileSummary()
@@ -189,9 +275,12 @@ function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
     handNo: (snapshot['hand'] as number) ?? 1,
     totalHands: (snapshot['total_hands'] as number) ?? 1,
     myTurnOptions: (snapshot['legal_options'] as string[]) ?? [],
+    winScore: typeof snapshot['win_score'] === 'number' ? snapshot['win_score'] : null,
     concealedQuadTiles: ((snapshot['quad_options'] as Record<string, string[]>)?.['concealed']) ?? [],
     upgradedQuadTiles: ((snapshot['quad_options'] as Record<string, string[]>)?.['upgraded']) ?? [],
     waitOptions: parseWaitOptions(snapshot['wait_options']),
+    tenpaiDetails: parseTenpaiDetails(snapshot['tenpai_details']),
+    declaredWaitMarks: parseDeclaredWaitMarks(snapshot['declared_wait_discards']),
     drawnTile: (snapshot['drawn_tile'] as string | null) ?? null,
     turnId: (snapshot['turn_id'] as number | null) ?? null,
     turnDeadlineAt: (snapshot['turn_deadline_at_ms'] as number | null) ?? null,
@@ -203,7 +292,10 @@ function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
     timeCardsRemaining: (snapshot['time_cards_remaining'] as number | undefined) ?? 2,
     calledRiverTiles,
     lastDiscard: null,
+    declareWaitMode: false,
+    declareWaitSelection: null,
   })
+  applyAutomaticActions()
   showScreen('game')
   render()
 }
@@ -222,7 +314,10 @@ function renderRooms(rooms: any[]): void {
     roomTitle.className = 'room-card-title'
     roomTitle.textContent = `#${room.id}`
     const summary = document.createElement('span')
-    summary.textContent = t('lobby.room.summary', { owner: room.owner_name, length: matchLengthLabel(Number(room.length)), mode: t(room.overtime === false ? 'lobby.overtime.quick' : 'lobby.overtime.standard') })
+    summary.textContent = t('lobby.room.summary', {
+      owner: room.owner_name, length: matchLengthLabel(Number(room.length)),
+      mode: t(room.overtime === false ? 'lobby.overtime.quick' : 'lobby.overtime.standard'),
+    })
     const namesElement = document.createElement('small')
     namesElement.textContent = names
     summary.append(document.createElement('br'), namesElement)
@@ -241,9 +336,11 @@ function renderRoom(room: any): void {
   ui('room-code').textContent = room.code ? t('room.inviteCode', { code: room.code }) : t('lobby.room.private')
   ;(ui('config-length') as HTMLSelectElement).value = String(room.length)
   ;(ui('config-overtime') as HTMLSelectElement).value = String(room.overtime !== false)
+  ;(ui('config-no-elimination') as HTMLInputElement).checked = room.no_elimination === true
   const isOwner = room.owner_id !== null && room.owner_id === activeUser?.id
   ;(ui('config-length') as HTMLSelectElement).disabled = !isOwner
   ;(ui('config-overtime') as HTMLSelectElement).disabled = !isOwner
+  ;(ui('config-no-elimination') as HTMLInputElement).disabled = !isOwner
   ;(ui('start-room-btn') as HTMLButtonElement).disabled = !isOwner
   ;(ui('save-config-btn') as HTMLButtonElement).disabled = !isOwner
   const seats = ui('room-seats')
@@ -253,6 +350,14 @@ function renderRoom(room: any): void {
     card.className = 'seat-card'
     const connection = seat.is_bot || seat.connected ? t('room.connected') : t('room.offline')
     card.textContent = t('room.seat', { seat: seat.seat, name: seat.name, connection })
+    card.classList.toggle('is-empty', seat.user_id == null && !seat.is_bot)
+    if (seat.user_id != null && seat.user_id === activeUser?.id) {
+      card.classList.add('is-self')
+      const badge = document.createElement('span')
+      badge.className = 'seat-self'
+      badge.textContent = t('room.self')
+      card.appendChild(badge)
+    }
     seats.appendChild(card)
   })
   setStatus(message('status.roomWaiting'))
@@ -280,11 +385,13 @@ function handleMessage(msg: unknown): void {
       break
     }
     case 'room_state': {
+      if (activeResult?.type === 'match_finished') closeResultOverlay()
       renderRoom(m['room'])
       break
     }
     case 'room_closed':
     case 'room_left': {
+      closeResultOverlay()
       showLobby()
       setStatus(message(type === 'room_closed' ? 'status.roomClosed' : 'status.roomLeft'))
       break
@@ -302,11 +409,19 @@ function handleMessage(msg: unknown): void {
       break
     }
     case 'match_started': {
+      matchExpEarned = 0
+      matchExpSources = []
+      lastHandResult = null
+      activeRatingResult = null
+      activeMatchMode = String(m['mode'] ?? '')
+      ui('queue-btn').style.display = ''
+      ui('queue-cancel-btn').style.display = 'none'
+      closeResultOverlay()
       showFairnessProof(m['fairness'])
       const players = m['players'] as Array<{ seat: number; user_id: number | null; name: string; is_bot: boolean; connected?: boolean; score?: number }>
       const mine = players.find((player) => player.user_id === activeUser?.id)
       const totalHands = Number(m['length'] ?? 1)
-      updateStore({ players: players as typeof store.players, mySeat: mine?.seat ?? 0, phase: 'playing', totalHands, waitOptions: [], awaitingClaims: false, timeCardsRemaining: totalHands === 1 ? 2 : totalHands === 4 ? 3 : 4, overtimeActive: false, overtimeSummary: null })
+      updateStore({ players: players as typeof store.players, mySeat: mine?.seat ?? 0, phase: 'playing', handNo: 1, totalHands, waitOptions: [], awaitingClaims: false, timeCardsRemaining: totalHands === 1 ? 2 : totalHands === 4 ? 3 : 4, overtimeActive: false, overtimeSummary: null })
       showScreen('game')
       setStatus(message(m['mode'] === 'practice' ? 'status.practiceStarted' : 'status.gameStarted', {
         dealer: () => seatLabel(Number(m['dealer'] ?? store.dealer)),
@@ -314,26 +429,31 @@ function handleMessage(msg: unknown): void {
       break
     }
     case 'next_hand': {
+      resetActionPreferences()
       showFairnessProof(m['fairness'])
-      document.getElementById('result-overlay')!.classList.add('hidden')
-      activeResult = null
+      closeResultOverlay()
       updateStore({ handNo: Number(m['hand'] ?? store.handNo + 1), totalHands: Number(m['total_hands'] ?? store.totalHands), dealer: Number(m['dealer'] ?? store.dealer), lastDiscard: null, waitOptions: [], awaitingClaims: false, overtimeActive: false, overtimeSummary: null })
       addLog(message('log.nextHand', { hand: Number(m['hand']), total: Number(m['total_hands']) }))
+      render()
       break
     }
     case 'match_snapshot': {
+      activeMatchMode = String(m['mode'] ?? '')
       showFairnessProof(m['fairness'])
       applyMatchSnapshot(m)
       setStatus(message('status.snapshot'))
       break
     }
     case 'match_resume': {
-      showFairnessProof((m['snapshot'] as Record<string, unknown>)['fairness'])
-      applyMatchSnapshot(m['snapshot'] as Record<string, unknown>)
+      const snapshot = m['snapshot'] as Record<string, unknown>
+      activeMatchMode = String(snapshot['mode'] ?? activeMatchMode)
+      showFairnessProof(snapshot['fairness'])
+      applyMatchSnapshot(snapshot)
       break
     }
     case 'match_lost': {
-      updateStore({ phase: 'lobby', hand: [], calls: [], river: [], myTurnOptions: [], waitOptions: [], claimOptions: [], lastDiscard: null })
+      updateStore({ phase: 'lobby', hand: [], calls: [], river: [], myTurnOptions: [], waitOptions: [], claimOptions: [], lastDiscard: null,
+        tenpaiDetails: null, declaredWaitMarks: {}, declareWaitMode: false, declareWaitSelection: null })
       showLobby()
       setStatus(message('status.matchLost'))
       break
@@ -363,7 +483,14 @@ function handleMessage(msg: unknown): void {
       render()
       break
     }
+    case 'rating_result': {
+      activeRatingResult = m as unknown as RatingResult
+      activeProfile = activeProfile ? { ...activeProfile, rating: activeRatingResult.after_tenths / 10 } : null
+      if (activeResult?.type === 'match_finished') showMatchResult(activeResult)
+      break
+    }
     case 'game_start': {
+      resetActionPreferences()
       const yourSeat = m['your_seat'] as number | undefined
       if (yourSeat === store.mySeat) {
         updateStore({
@@ -375,9 +502,15 @@ function handleMessage(msg: unknown): void {
           straightTripletCount: 0,
           hasDeclaredWait: false,
           wallCount: m['wall_count'] as number,
+          overtimeActive: false,
+          overtimeSummary: null,
           dealer: Number(m['dealer'] ?? store.dealer),
           myTurnOptions: [],
           waitOptions: [],
+          tenpaiDetails: null,
+          declaredWaitMarks: {},
+          declareWaitMode: false,
+          declareWaitSelection: null,
           awaitingClaims: false,
           others: buildOthers(),
           calledRiverTiles: {},
@@ -397,9 +530,63 @@ function handleMessage(msg: unknown): void {
       const tile = String(winner['tile'])
       const score = Number(winner['score'])
       const wallCount = Number(m['wall_count'])
-      updateStore({ overtimeActive: true, overtimeSummary: { winnerSeat, tile, score }, wallCount, awaitingClaims: false, myTurnOptions: [], claimOptions: [], claimTile: null, claimFromSeat: null })
-      setStatus(message('board.overtimeSummary', { winner: () => seatLabel(winnerSeat), tile, score, count: wallCount }))
-      addLog(message('log.overtimeStarted', { winner: () => seatLabel(winnerSeat), tile, score, count: wallCount }))
+      updateStore({
+        overtimeActive: true,
+        overtimeSummary: { winnerSeat, tile, score },
+        wallCount,
+        awaitingClaims: false,
+        myTurnOptions: [],
+        claimOptions: [], claimTile: null, claimFromSeat: null,
+        turnId: null, turnDeadlineAt: null,
+      })
+      setStatus(message('board.overtimeSummary', {
+        winner: () => seatLabel(winnerSeat), tile, score, count: wallCount,
+      }))
+      addLog(message('log.overtimeStarted', {
+        winner: () => seatLabel(winnerSeat), tile, score, count: wallCount,
+      }))
+      render()
+      break
+    }
+
+    case 'sample_state': {
+      const calls = (m['calls'] ?? {}) as Record<string, Array<{
+        type: string; tiles: string[]; from_seat?: number; claimed_tile?: string | null
+      }>>
+      const rivers = (m['rivers'] ?? {}) as Record<string, (string | null)[]>
+      const handCounts = (m['hand_counts'] ?? {}) as Record<string, number>
+      const passCounts = (m['pass_counts'] ?? {}) as Record<string, number>
+      const straightTripletCounts = (m['straight_triplet_counts'] ?? {}) as Record<string, number>
+      const declaredWaitSeats = new Set((m['declared_wait_seats'] as number[] | undefined) ?? [])
+      const callsForSeat = (seat: number): string[] => (calls[String(seat)] ?? []).map((call) =>
+        makeCallStr(call.type, call.tiles, seat, Number(call.from_seat ?? seat), call.claimed_tile ?? null))
+      const others = Object.fromEntries(Object.entries(store.others).map(([seatKey, other]) => {
+        const seat = Number(seatKey)
+        return [seat, {
+          ...other,
+          hand_count: Number(handCounts[seatKey] ?? other.hand_count),
+          calls: callsForSeat(seat),
+          river: rivers[seatKey] ?? [],
+          pass_count: Number(passCounts[seatKey] ?? 0),
+          straightTripletCount: Number(straightTripletCounts[seatKey] ?? 0),
+          hasDeclaredWait: declaredWaitSeats.has(seat),
+        }]
+      }))
+      updateStore({
+        calls: callsForSeat(store.mySeat),
+        river: rivers[String(store.mySeat)] ?? [],
+        pass_count: Number(passCounts[String(store.mySeat)] ?? 0),
+        straightTripletCount: Number(straightTripletCounts[String(store.mySeat)] ?? 0),
+        hasDeclaredWait: declaredWaitSeats.has(store.mySeat),
+        others: others as typeof store.others,
+        wallCount: Number(m['wall_count'] ?? store.wallCount),
+        calledRiverTiles: {},
+        lastDiscard: null,
+        tenpaiDetails: null,
+        declaredWaitMarks: {},
+        declareWaitMode: false,
+        declareWaitSelection: null,
+      })
       render()
       break
     }
@@ -407,6 +594,7 @@ function handleMessage(msg: unknown): void {
     case 'tile_drawn': {
       const drawSeat = m['seat'] as number
       const drawnOther = store.others[drawSeat]
+      const drawnCount = handCountFromMessage(m['hand_count'])
       updateStore({
         wallCount: m['wall_count'] as number,
         currentSeat: drawSeat,
@@ -415,7 +603,10 @@ function handleMessage(msg: unknown): void {
         claimOptions: [], claimTile: null, claimFromSeat: null,
         claimWindowId: null, claimDeadlineAt: null,
         ...(drawSeat !== store.mySeat && drawnOther ? {
-          others: { ...store.others, [drawSeat]: { ...drawnOther, hand_count: drawnOther.hand_count + 1 } },
+          others: {
+            ...store.others,
+            [drawSeat]: { ...drawnOther, hand_count: drawnCount ?? drawnOther.hand_count + 1 },
+          },
         } : {}),
       })
       setStatus(t('board.currentTurn', {
@@ -436,9 +627,11 @@ function handleMessage(msg: unknown): void {
         ...(authoritativeHand ? { hand: authoritativeHand } : {}),
         drawnTile: m['drawn'] as string | null,
         myTurnOptions: m['options'] as string[],
+        winScore: typeof m['win_score'] === 'number' ? m['win_score'] : null,
         concealedQuadTiles: ((m['quad_options'] as Record<string, string[]> | undefined)?.['concealed']) ?? [],
         upgradedQuadTiles: ((m['quad_options'] as Record<string, string[]> | undefined)?.['upgraded']) ?? [],
         waitOptions: parseWaitOptions(m['wait_options']),
+        tenpaiDetails: parseTenpaiDetails(m['tenpai_details']),
         claimOptions: [],
         pass_count: (m['pass_count'] as number | undefined) ?? store.pass_count,
         straightTripletCount: straightTripletCountFrom(m, store.straightTripletCount),
@@ -455,6 +648,7 @@ function handleMessage(msg: unknown): void {
       }))
       const rawOptions = m['options'] as string[]
       addLog(message('log.yourTurn', { options: () => rawOptions.map(actionLabel).join(t('game.optionsSeparator')) }))
+      applyAutomaticActions()
       render()
       break
     }
@@ -463,7 +657,8 @@ function handleMessage(msg: unknown): void {
       const seat = m['seat'] as number
       const tile = m['tile'] as string | null
       const faceDown = m['face_down'] as boolean
-      updateStore({ waitOptions: [], awaitingClaims: !faceDown })
+      const discarderCount = handCountFromMessage(m['hand_count'])
+      updateStore({ waitOptions: [], awaitingClaims: !faceDown, declareWaitMode: false, declareWaitSelection: null })
       if (!faceDown) setStatus(message('board.awaitingClaims'))
       if (seat === store.mySeat) {
         const newHand = [...store.hand]
@@ -483,7 +678,7 @@ function handleMessage(msg: unknown): void {
       } else {
         const other = { ...store.others[seat] }
         other.river = [...(other.river ?? []), faceDown ? null : tile]
-        other.hand_count = Math.max(0, other.hand_count - 1)
+        other.hand_count = discarderCount ?? Math.max(0, other.hand_count - 1)
         other.pass_count = (m['pass_count'] as number | undefined) ?? other.pass_count + (faceDown ? 1 : 0)
         other.straightTripletCount = straightTripletCountFrom(m, other.straightTripletCount)
         updateStore({
@@ -506,9 +701,12 @@ function handleMessage(msg: unknown): void {
       }
       updateStore({
         claimOptions: opts,
+        winScore: typeof m['win_score'] === 'number' ? m['win_score'] : null,
         concealedQuadTiles: [],
         upgradedQuadTiles: [],
         waitOptions: [],
+        declareWaitMode: false,
+        declareWaitSelection: null,
         claimTile: m['tile'] as string,
         claimFromSeat: m['from_seat'] as number,
         myTurnOptions: [],
@@ -523,6 +721,7 @@ function handleMessage(msg: unknown): void {
          tile: String(m['tile']),
          seat: () => seatLabel(Number(m['from_seat'])),
        }))
+      applyAutomaticActions()
       render()
       break
     }
@@ -614,7 +813,7 @@ function handleMessage(msg: unknown): void {
           : [...(other.calls ?? []), callStr]
         other.pass_count = (m['pass_count'] as number | undefined) ?? other.pass_count
         const removedFromHand = callType === 'upgraded_quad_declare' ? 1 : isDiscardClaim(callType) ? tiles.length - 1 : tiles.length
-        other.hand_count = Math.max(0, other.hand_count - removedFromHand)
+        other.hand_count = handCountFromMessage(m['hand_count']) ?? Math.max(0, other.hand_count - removedFromHand)
         other.straightTripletCount = straightTripletCountFrom(m, other.straightTripletCount + (callType === 'straight_call' || callType === 'triplet_call' ? 1 : 0))
         updateStore({ others: { ...store.others, [seat]: other } })
       }
@@ -627,12 +826,27 @@ function handleMessage(msg: unknown): void {
 
     case 'wait_declared': {
       const seat = Number(m['seat'])
+      const declaredMarks = { ...store.declaredWaitMarks }
+      const declaredTile = typeof m['tile'] === 'string' ? m['tile'] : null
+      const declaredRiverIndex = Number(m['river_index'])
+      if (declaredTile && Number.isFinite(declaredRiverIndex)) {
+        declaredMarks[seat] = { tile: declaredTile, riverIndex: declaredRiverIndex }
+      }
       if (seat === store.mySeat) {
-        updateStore({ hasDeclaredWait: true })
+        updateStore({ hasDeclaredWait: true, declaredWaitMarks: declaredMarks })
       } else if (store.others[seat]) {
-        updateStore({ others: { ...store.others, [seat]: { ...store.others[seat], hasDeclaredWait: true } } })
+        updateStore({
+          others: { ...store.others, [seat]: { ...store.others[seat], hasDeclaredWait: true } },
+          declaredWaitMarks: declaredMarks,
+        })
       }
       addLog(message('log.waitDeclared', { seat: () => seatLabel(seat) }))
+      render()
+      break
+    }
+
+    case 'tenpai_details': {
+      updateStore({ tenpaiDetails: parseTenpaiDetails(m['tenpai']) })
       render()
       break
     }
@@ -645,16 +859,39 @@ function handleMessage(msg: unknown): void {
 
     case 'hand_result': {
       applyScores(m['scores'])
+      lastHandResult = m
       updateStore({ lastResult: m })
+      clearResultCountdown()
+      activeWinnerIndex = 0
       showHandResult(m)
       addLog(message('log.handSettled'))
       render()
       break
     }
 
+    case 'progression_award': {
+      activeProfile = m['profile'] as ProfileSummary
+      matchExpEarned += Number(m['earned'])
+      const sources = (m['sources'] as ExpSource[]) ?? []
+      matchExpSources.push(...sources)
+      if (activeResult?.type === 'hand_result') {
+        const winners = (activeResult['winners'] as Array<Record<string, unknown>>) ?? []
+        const winner = winners.find((item) => Number(item['seat']) === store.mySeat)
+        if (winner) {
+          winner['earned'] = Number(m['earned'])
+          winner['exp_sources'] = sources
+          if (winners[activeWinnerIndex] === winner) showHandResult(activeResult)
+        }
+      }
+      renderProfileSummary()
+      break
+    }
+
     case 'draw_result': {
       applyScores(m['scores'])
+      lastHandResult = m
       updateStore({ lastResult: m })
+      clearResultCountdown()
       showDrawResult(m)
       addLog(message('log.drawSettled'))
       render()
@@ -681,21 +918,62 @@ function handleMessage(msg: unknown): void {
 // ---------------------------------------------------------------------------
 
 function showMatchResult(m: Record<string, unknown>): void {
+  clearResultCountdown()
+  const sameResult = activeResult === m
   activeResult = m
+  if (!sameResult) activeWinnerIndex = 0
   const overlay = document.getElementById('result-overlay')!
   const title = document.getElementById('result-title')!
   const body = document.getElementById('result-body')!
   overlay.classList.remove('hidden')
-  title.textContent = t('result.matchComplete')
+  configureResultActions(true)
   body.replaceChildren()
-  const results = m['results'] as Array<Record<string, unknown>>
-  for (const result of results) {
+  const handResult = lastHandResult?.['type'] === 'hand_result' ? lastHandResult : null
+  const drawResult = lastHandResult?.['type'] === 'draw_result' ? lastHandResult : null
+  overlay.classList.toggle('is-settlement', Boolean(handResult || drawResult))
+  if (handResult) {
+    const winners = (handResult['winners'] as Array<Record<string, unknown>>) ?? []
+    title.textContent = winners.length > 1
+      ? t('result.winnerPage', { current: activeWinnerIndex + 1, total: winners.length })
+      : t('result.matchComplete')
+    renderWinnerSettlement(body, handResult, activeWinnerIndex)
+  } else if (drawResult) {
+    title.textContent = t('result.drawSettlement')
+    renderDrawSettlement(body, drawResult)
+  } else {
+    title.textContent = t('result.matchComplete')
+  }
+  appendMatchSummary(body, m)
+}
+
+function appendMatchSummary(body: HTMLElement, m: Record<string, unknown>): void {
+  if (m['ended_early']) {
+    const note = document.createElement('p')
+    note.textContent = t('result.earlyEnd')
+    body.appendChild(note)
+  }
+  if (activeRatingResult) {
+    const rating = activeRatingResult
     const row = document.createElement('div')
-    row.className = 'payment-row'
-    row.textContent = t('result.rankLine', {
-      name: String(result['name']), rank: Number(result['rank']), score: Number(result['score']),
+    row.textContent = t('result.ratingChange', {
+      before: (rating.before_tenths / 10).toFixed(1),
+      process: signedRating(rating.process_tenths),
+      rank: signedRating(rating.rank_tenths),
+      total: signedRating(rating.delta_tenths),
+      after: (rating.after_tenths / 10).toFixed(1),
     })
     body.appendChild(row)
+    if (rating.floor_tenths) {
+      const floor = document.createElement('div')
+      floor.textContent = t('result.ratingFloor', { amount: signedRating(rating.floor_tenths) })
+      body.appendChild(floor)
+    }
+  }
+  const winners = (lastHandResult?.['winners'] as Array<Record<string, unknown>>) ?? []
+  const showingOwnWin = Number(winners[activeWinnerIndex]?.['seat']) === store.mySeat
+  if (matchExpEarned && (!lastHandResult || showingOwnWin)) {
+    if (activeProfile) appendExpProgress(body, activeProfile, matchExpEarned, matchExpSources)
+    else appendExpBreakdown(body, matchExpSources, matchExpEarned)
   }
 }
 
@@ -705,36 +983,16 @@ function showHandResult(m: Record<string, unknown>): void {
   const title = document.getElementById('result-title')!
   const body = document.getElementById('result-body')!
   overlay.classList.remove('hidden')
-  title.textContent = t('result.handSettlement')
+  overlay.classList.add('is-settlement')
+  configureResultActions(false)
   body.replaceChildren()
   const winners = (m['winners'] as Array<Record<string, unknown>>) ?? []
-  for (const winner of winners) {
-    const row = document.createElement('div')
-    row.className = 'payment-row'
-    const fanNames = ((winner['fans'] as Array<Record<string, unknown>>) ?? [])
-      .map((fan) => fan['name'] ?? fan['id'])
-      .join(t('game.optionsSeparator'))
-    const hand = ((winner['hand'] as string[]) ?? []).join(' ')
-    const calls = ((winner['calls'] as string[]) ?? []).join(' ')
-    row.textContent = t('result.winnerLine', {
-      seat: seatLabel(Number(winner['seat'])),
-      winType: winner['win_type'] === 'tsumo' ? t('result.tsumo') : t('result.ron'),
-      score: `${winner['final_score']} ${t('result.points')}`,
-      fans: fanNames || t('result.noFans'),
-    })
-    if (winner['overtime']) row.textContent += ` · ${t('result.overtime')}`
-    if (hand) row.textContent += ` · ${t('result.hand', { tiles: hand })}`
-    if (calls) row.textContent += ` · ${t('result.calls', { calls })}`
-    body.appendChild(row)
-  }
-  appendPayments(body, m['payments'])
-  if (m['draw_payments']) {
-    const note = document.createElement('div')
-    const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
-    note.textContent = t('result.drawPenalty', { seats: tenpai })
-    body.appendChild(note)
-    appendPayments(body, m['draw_payments'])
-  }
+  title.textContent = winners.length > 1
+    ? t('result.winnerPage', { current: activeWinnerIndex + 1, total: winners.length })
+    : t('result.handSettlement')
+  renderWinnerSettlement(body, m, activeWinnerIndex)
+  if (resultCountdownSeconds > 0) renderCountdownLabel()
+  else if (winners.length <= 1) startResultCountdown()
 }
 
 function showDrawResult(m: Record<string, unknown>): void {
@@ -743,31 +1001,450 @@ function showDrawResult(m: Record<string, unknown>): void {
   const title = document.getElementById('result-title')!
   const body = document.getElementById('result-body')!
   overlay.classList.remove('hidden')
+  overlay.classList.add('is-settlement')
+  configureResultActions(false)
   title.textContent = t('result.drawSettlement')
   body.replaceChildren()
+  renderDrawSettlement(body, m)
+  if (resultCountdownSeconds > 0) renderCountdownLabel()
+  else startResultCountdown()
+}
+
+function renderWinnerSettlement(body: HTMLElement, m: Record<string, unknown>, winnerIndex: number): void {
+  const winners = (m['winners'] as Array<Record<string, unknown>>) ?? []
+  const winner = winners[Math.min(winnerIndex, Math.max(0, winners.length - 1))]
+  if (!winner) return
+  const section = document.createElement('section')
+  section.className = 'result-winner'
+  section.appendChild(appendPaymentDiagram(
+    winnerPayments(winner, m['payments']), Number(winner['seat']), true, m['scores'],
+  ))
+  if (m['draw_payments'] && typeof m['draw_payments'] === 'object') {
+    const drawPenalty = document.createElement('div')
+    drawPenalty.className = 'result-draw-penalty'
+    const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
+    drawPenalty.textContent = t('result.drawPenalty', { seats: tenpai })
+    section.append(drawPenalty, appendPaymentDiagram(m['draw_payments'], undefined, false, m['scores']))
+  }
+  section.appendChild(document.createElement('div')).className = 'result-divider'
+
+  const fans = (winner['fans'] as Array<Record<string, unknown>>) ?? []
+  const fanRow = document.createElement('div')
+  fanRow.className = 'result-fan-row'
+  if (winner['overtime']) fanRow.appendChild(resultTag(t('result.overtime'), 'result-tag-overtime'))
+  if (winner['mangan']) fanRow.appendChild(resultTag(t('result.mangan'), 'result-tag-mangan'))
+  const fanCards = document.createElement('div')
+  fanCards.className = 'result-fan-cards'
+  if (!fans.length) {
+    const noFans = document.createElement('div')
+    noFans.className = 'result-fan-card'
+    noFans.textContent = t('result.noFans')
+    fanCards.appendChild(noFans)
+  }
+  for (const fan of fans) {
+    const card = document.createElement('div')
+    card.className = 'result-fan-card'
+    const name = document.createElement('span')
+    name.className = 'result-fan-name'
+    name.textContent = displayFanName({
+      name_c: fan['name_c'] ?? fan['name'] ?? fan['id'], name_e: fan['name_e'],
+    })
+    const value = document.createElement('strong')
+    value.className = `result-fan-value fan-level-${Number(fan['level'] ?? 1)}`
+    value.textContent = profileValue(Number(fan['value'] ?? fan['base_value'] ?? 0))
+    card.append(name, value)
+    fanCards.appendChild(card)
+  }
+  fanRow.appendChild(fanCards)
+
+  const total = document.createElement('div')
+  total.className = 'result-total'
+  const totalLabel = document.createElement('span')
+  totalLabel.className = 'result-total-label'
+  totalLabel.textContent = t('result.totalScore')
+  const score = document.createElement('strong')
+  score.textContent = `${profileValue(Number(winner['final_score']))} ${t('result.points')}`
+  total.append(totalLabel, score)
+  if (winner['cumulative_mangan']) {
+    total.appendChild(resultTag(t('result.cumulativeMangan'), 'result-tag-cumulative'))
+  } else if (winner['mangan']) {
+    total.appendChild(resultTag(t('result.mangan'), 'result-tag-mangan'))
+  }
+  section.append(fanRow, total)
+
+  const handTiles = [...((winner['hand'] as string[]) ?? [])]
+  const winningTile = String(winner['winning_tile'] ?? handTiles[handTiles.length - 1] ?? '')
+  const winningIndex = handTiles.lastIndexOf(winningTile)
+  if (winningIndex >= 0) handTiles.splice(winningIndex, 1)
+  const details = document.createElement('div')
+  details.className = 'result-hand-tiles'
+  for (const tile of sortTiles(handTiles)) details.appendChild(makeTile(tile))
+  const calls = (winner['calls'] as string[]) ?? []
+  for (const call of calls) details.appendChild(renderCall(call, { showSource: false }))
+  if (winningTile) {
+    const plus = document.createElement('span')
+    plus.className = 'result-hand-plus'
+    plus.textContent = '+'
+    details.append(plus, makeTile(winningTile))
+  }
+  const specialTagKeys: Record<string, TranslationKey> = {
+    after_quad: 'result.afterQuad', robbing_quad: 'result.robbingQuad', last_tile: 'result.lastTile',
+  }
+  const specialTags = new Set((winner['special_win_tags'] as string[] | undefined) ?? [])
+  if (!specialTags.size) {
+    const tagByFanId: Record<number, string> = { 407: 'after_quad', 408: 'robbing_quad', 409: 'last_tile' }
+    for (const fan of fans) {
+      const tag = tagByFanId[Number(fan['id'])]
+      if (tag) specialTags.add(tag)
+    }
+  }
+  for (const tag of specialTags) {
+    const key = specialTagKeys[tag]
+    if (key) details.appendChild(resultTag(t(key), 'result-tag-special-win'))
+  }
+  details.appendChild(resultTag(t(winner['win_type'] === 'tsumo' ? 'result.tsumo' : 'result.ron'), 'result-tag-win-type'))
+  section.appendChild(details)
+  if (Number(winner['seat']) === store.mySeat && winner['earned'] !== undefined && activeResult?.type !== 'match_finished') {
+    const earned = Number(winner['earned'])
+    const sources = (winner['exp_sources'] as ExpSource[]) ?? []
+    if (activeProfile) appendExpProgress(section, activeProfile, earned, sources)
+    else appendExpBreakdown(section, sources, earned)
+  }
+  body.appendChild(section)
+}
+
+function appendExpBreakdown(parent: HTMLElement, sources: ExpSource[], fallbackEarned: number): void {
+  if (!sources.length && !fallbackEarned) return
+  const breakdown = document.createElement('div')
+  breakdown.className = 'result-exp-breakdown'
+  for (const source of sources) {
+    let text = ''
+    if (source.type === 'win') {
+      text = t('result.expWinSource', {
+        score: profileValue(Number(source.score ?? 0)),
+        multiplier: Number(source.multiplier ?? 1),
+        exp: profileValue(source.earned),
+      })
+    } else if (source.type === 'tsumo_bonus') {
+      text = t('result.expTsumoSource', { exp: profileValue(source.earned) })
+    } else if (source.type === 'mangan_bonus') {
+      text = t('result.expManganSource', { exp: profileValue(source.earned) })
+    } else if (source.type === 'daily_bonus') {
+      text = t('result.expDailySource', { exp: profileValue(source.earned) })
+    } else if (source.type === 'first_fan') {
+      text = t('result.expFirstFanSource', {
+        fan: displayFanName({ name_c: source.fan_name, name_e: source.fan_name_e }),
+        score: profileValue(Number(source.score ?? 0)),
+        multiplier: Number(source.multiplier ?? 1),
+        exp: profileValue(source.earned),
+      })
+    }
+    if (text) {
+      const line = document.createElement('div')
+      line.textContent = text
+      breakdown.appendChild(line)
+    }
+  }
+  if (!sources.length && fallbackEarned) {
+    const line = document.createElement('div')
+    line.textContent = t('result.expGained', { exp: profileValue(fallbackEarned) })
+    breakdown.appendChild(line)
+  }
+  parent.appendChild(breakdown)
+}
+
+function appendExpProgress(parent: HTMLElement, profile: ProfileSummary, gainedExp: number, sources: ExpSource[] = []): void {
+  const progress = document.createElement('div')
+  progress.className = 'result-exp-progress'
+
+  const level = document.createElement('div')
+  level.className = 'result-exp-level'
+  const badge = document.createElement('span')
+  badge.className = 'result-exp-level-badge'
+  badge.textContent = String(profile.level)
+  badge.setAttribute('aria-label', t('fans.levelTitle', { level: profile.level }))
+  level.appendChild(badge)
+  const beforeExp = Math.max(0, profile.total_exp - gainedExp)
+  const didLevelUp = profile.level > 1 && beforeExp < profile.level_start_exp
+  if (didLevelUp) {
+    const levelUp = document.createElement('small')
+    levelUp.className = 'result-exp-level-up'
+    levelUp.textContent = t('result.levelUp')
+    level.appendChild(levelUp)
+  }
+
+  const body = document.createElement('div')
+  body.className = 'result-exp-progress-body'
+  const track = document.createElement('div')
+  track.className = 'result-exp-track'
+  const nextLevel = profile.next_level_exp
+  const span = nextLevel === null ? 0 : nextLevel - profile.level_start_exp
+  const afterRatio = Math.min(1, Math.max(0, profile.level_progress))
+  const beforeRatio = span > 0
+    ? Math.min(1, Math.max(0, (beforeExp - profile.level_start_exp) / span))
+    : 1
+  const existing = document.createElement('span')
+  existing.className = 'result-exp-existing'
+  existing.style.width = `${Math.min(beforeRatio, afterRatio) * 100}%`
+  const added = document.createElement('span')
+  added.className = 'result-exp-added'
+  added.style.left = `${Math.min(beforeRatio, afterRatio) * 100}%`
+  added.style.width = `${Math.max(0, afterRatio - beforeRatio) * 100}%`
+  track.setAttribute('role', 'progressbar')
+  track.setAttribute('aria-valuemin', '0')
+  track.setAttribute('aria-valuemax', '100')
+  track.setAttribute('aria-valuenow', String(Math.round(afterRatio * 100)))
+  track.append(existing, added)
+  const total = document.createElement('strong')
+  total.className = 'result-exp-total'
+  total.textContent = t('result.expTotal', { exp: profileValue(profile.total_exp) })
+  body.append(track, total)
+  appendExpBreakdown(body, sources, gainedExp)
+  progress.append(level, body)
+  parent.appendChild(progress)
+}
+
+function winnerPayments(winner: Record<string, unknown>, fallback: unknown): Record<string, number> {
+  const payouts = winner['payouts'] as Array<{ seat: number; amount: number }> | undefined
+  if (!Array.isArray(payouts)) return fallback as Record<string, number> ?? {}
+  const result: Record<string, number> = { '0': 0, '1': 0, '2': 0, '3': 0 }
+  const winnerSeat = Number(winner['seat'])
+  for (const payout of payouts) {
+    const payer = String(Number(payout.seat))
+    const amount = Number(payout.amount)
+    result[payer] = (result[payer] ?? 0) - amount
+    result[String(winnerSeat)] = (result[String(winnerSeat)] ?? 0) + amount
+  }
+  return result
+}
+
+function renderDrawSettlement(body: HTMLElement, m: Record<string, unknown>): void {
+  const section = document.createElement('section')
+  section.className = 'result-winner'
   const tenpai = ((m['tenpai_seats'] as number[]) ?? []).map(seatLabel).join(t('game.optionsSeparator')) || t('result.noTenpai')
   const note = document.createElement('div')
+  note.className = 'result-winner-head'
   note.textContent = t('result.tenpai', { seats: tenpai })
-  body.appendChild(note)
-  appendPayments(body, m['payments'])
+  section.append(note, appendPaymentDiagram(m['payments'], undefined, false, m['scores']))
+  section.appendChild(document.createElement('div')).className = 'result-divider'
   const hands = (m['hands'] as Record<string, string[]>) ?? {}
   const calls = (m['calls'] as Record<string, string[]>) ?? {}
   for (const [seat, tiles] of Object.entries(hands)) {
     const row = document.createElement('div')
-    row.textContent = t('result.seatHand', { seat: seatLabel(Number(seat)), tiles: tiles.join(' ') })
-    if (calls[seat]?.length) row.textContent += ` · ${t('result.calls', { calls: calls[seat].join(' ') })}`
-    body.appendChild(row)
+    row.className = 'result-hand'
+    const label = document.createElement('div')
+    label.className = 'result-hand-label'
+    label.textContent = t('result.seatHandLabel', { seat: seatLabel(Number(seat)) })
+    const tileRow = document.createElement('div')
+    tileRow.className = 'result-hand-tiles'
+    for (const tile of sortTiles(tiles)) tileRow.appendChild(makeTile(tile))
+    for (const call of calls[seat] ?? []) tileRow.appendChild(renderCall(call, { showSource: false }))
+    row.append(label, tileRow)
+    section.appendChild(row)
+  }
+  body.appendChild(section)
+}
+
+function appendPaymentDiagram(raw: unknown, winnerSeat?: number, drawArrows = false, remainingScoresRaw?: unknown): HTMLElement {
+  const payments = raw && typeof raw === 'object' ? raw as Record<string, number> : {}
+  const remainingScores = remainingScoresRaw && typeof remainingScoresRaw === 'object'
+    ? remainingScoresRaw as Record<string, number> : {}
+  const diagram = document.createElement('div')
+  diagram.className = 'result-diagram'
+  const svgNs = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(svgNs, 'svg')
+  svg.setAttribute('aria-hidden', 'true')
+  if (drawArrows && winnerSeat !== undefined) {
+    const defs = document.createElementNS(svgNs, 'defs')
+    const marker = document.createElementNS(svgNs, 'marker')
+    const markerId = `result-arrowhead-${++resultArrowMarkerId}`
+    marker.id = markerId
+    marker.setAttribute('viewBox', '0 0 10 10')
+    marker.setAttribute('refX', '8')
+    marker.setAttribute('refY', '5')
+    marker.setAttribute('markerUnits', 'userSpaceOnUse')
+    marker.setAttribute('markerWidth', '14')
+    marker.setAttribute('markerHeight', '14')
+    marker.setAttribute('orient', 'auto-start-reverse')
+    const arrow = document.createElementNS(svgNs, 'path')
+    arrow.setAttribute('d', 'M 0 0 L 10 5 L 0 10 z')
+    arrow.setAttribute('fill', '#d3e4d7')
+    marker.appendChild(arrow)
+    defs.appendChild(marker)
+    svg.appendChild(defs)
+    const points = [{ x: 50, y: 72 }, { x: 84, y: 50 }, { x: 50, y: 16 }, { x: 16, y: 50 }]
+    for (let seat = 0; seat < 4; seat += 1) {
+      if (seat === winnerSeat || Number(payments[String(seat)] ?? 0) >= 0) continue
+      const from = points[(seat - store.mySeat + 4) % 4]!
+      const to = points[(winnerSeat - store.mySeat + 4) % 4]!
+      const dx = to.x - from.x
+      const dy = to.y - from.y
+      const distance = Math.hypot(dx, dy)
+      const inset = 11
+      const line = document.createElementNS(svgNs, 'line')
+      line.classList.add('result-arrow')
+      line.dataset.from = String(seat)
+      line.dataset.to = String(winnerSeat)
+      line.setAttribute('x1', `${from.x + dx / distance * inset}%`)
+      line.setAttribute('y1', `${from.y + dy / distance * inset}%`)
+      line.setAttribute('x2', `${to.x - dx / distance * inset}%`)
+      line.setAttribute('y2', `${to.y - dy / distance * inset}%`)
+      line.setAttribute('marker-end', `url(#${markerId})`)
+      svg.appendChild(line)
+    }
+  }
+  diagram.appendChild(svg)
+  const positions = ['self', 'next', 'opposite', 'previous']
+  for (let seat = 0; seat < 4; seat += 1) {
+    const payment = Number(payments[String(seat)] ?? 0)
+    const relation = positions[(seat - store.mySeat + 4) % 4]!
+    const node = document.createElement('div')
+    node.className = `result-seat result-seat-${relation}${seat === winnerSeat ? ' is-winner' : ''}`
+    node.dataset.seat = String(seat)
+    const label = document.createElement('span')
+    label.className = 'result-seat-label'
+    label.textContent = ['E', 'S', 'W', 'N'][(seat - store.dealer + 4) % 4]!
+    label.title = seatLabel(seat)
+    const value = document.createElement('span')
+    value.className = `result-seat-payment${payment > 0 ? ' is-positive' : payment < 0 ? ' is-negative' : ''}`
+    value.textContent = `${payment > 0 ? '+' : ''}${profileValue(payment)}`
+    node.append(label, value)
+    if (remainingScores[String(seat)] !== undefined) {
+      const score = document.createElement('span')
+      score.className = 'result-seat-score'
+      score.textContent = t('result.remainingScore', { score: profileValue(Number(remainingScores[String(seat)])) })
+      node.appendChild(score)
+    }
+    diagram.appendChild(node)
+  }
+  requestAnimationFrame(() => positionPaymentArrows(diagram))
+  return diagram
+}
+
+function positionPaymentArrows(diagram: HTMLElement): void {
+  const bounds = diagram.getBoundingClientRect()
+  if (!bounds.width || !bounds.height) return
+  for (const line of diagram.querySelectorAll<SVGLineElement>('.result-arrow')) {
+    const from = diagram.querySelector<HTMLElement>(`.result-seat[data-seat="${line.dataset.from}"]`)
+    const to = diagram.querySelector<HTMLElement>(`.result-seat[data-seat="${line.dataset.to}"]`)
+    if (!from || !to) continue
+    const a = from.getBoundingClientRect()
+    const b = to.getBoundingClientRect()
+    const ax = a.left + a.width / 2 - bounds.left
+    const ay = a.top + a.height / 2 - bounds.top
+    const bx = b.left + b.width / 2 - bounds.left
+    const by = b.top + b.height / 2 - bounds.top
+    const distance = Math.hypot(bx - ax, by - ay)
+    if (!distance) continue
+    const ux = (bx - ax) / distance
+    const uy = (by - ay) / distance
+    line.setAttribute('x1', String(ax + ux * (a.width / 2 + 3)))
+    line.setAttribute('y1', String(ay + uy * (a.height / 2 + 3)))
+    line.setAttribute('x2', String(bx - ux * (b.width / 2 + 5)))
+    line.setAttribute('y2', String(by - uy * (b.height / 2 + 5)))
   }
 }
 
-function appendPayments(body: HTMLElement, raw: unknown): void {
-  if (!raw || typeof raw !== 'object') return
-  for (const [seat, payment] of Object.entries(raw as Record<string, number>)) {
-    const row = document.createElement('div')
-    row.className = 'payment-row'
-    row.textContent = t('result.payment', { seat: seatLabel(Number(seat)), payment: `${payment >= 0 ? '+' : ''}${payment}` })
-    body.appendChild(row)
+window.addEventListener('resize', () => {
+  document.querySelectorAll<HTMLElement>('.result-diagram').forEach(positionPaymentArrows)
+})
+
+function resultTag(label: string, className: string): HTMLElement {
+  const tag = document.createElement('span')
+  tag.className = `result-tag ${className}`
+  tag.textContent = label
+  return tag
+}
+
+function configureResultActions(finalMatch: boolean): void {
+  const exit = ui('btn-result-exit') as HTMLButtonElement
+  const continueButton = ui('btn-new-game') as HTMLButtonElement
+  exit.hidden = !finalMatch || activeMatchMode !== 'room'
+  exit.disabled = false
+  continueButton.disabled = false
+  continueButton.textContent = t('result.continue')
+}
+
+function clearResultCountdown(): void {
+  if (resultCountdown !== null) clearTimeout(resultCountdown)
+  resultCountdown = null
+  resultCountdownSeconds = 0
+}
+
+function renderCountdownLabel(): void {
+  ;(ui('btn-new-game') as HTMLButtonElement).textContent = t('result.continueCountdown', {
+    seconds: resultCountdownSeconds,
+  })
+}
+
+function startResultCountdown(): void {
+  if (activeMatchMode !== 'matchmaking' || resultCountdown !== null) return
+  resultCountdownSeconds = 5
+  renderCountdownLabel()
+  const tick = (): void => {
+    resultCountdown = setTimeout(() => {
+      resultCountdown = null
+      resultCountdownSeconds -= 1
+      if (resultCountdownSeconds <= 0) {
+        requestHandContinue()
+        closeResultOverlay()
+        return
+      }
+      renderCountdownLabel()
+      tick()
+    }, 1000)
   }
+  tick()
+}
+
+function closeResultOverlay(): void {
+  clearResultCountdown()
+  ui('result-overlay').classList.add('hidden')
+  ui('result-overlay').classList.remove('is-settlement')
+  activeResult = null
+  activeWinnerIndex = 0
+}
+
+function requestHandContinue(): void {
+  if ((activeResult?.type === 'hand_result' || activeResult?.type === 'draw_result') &&
+      store.handNo < store.totalHands) {
+    send({ type: 'continue_hand', hand: store.handNo })
+  }
+}
+
+function continueFromResult(): void {
+  const result = activeResult
+  if (!result) return
+  clearResultCountdown()
+  if (result['type'] === 'hand_result') {
+    const winners = (result['winners'] as Array<Record<string, unknown>>) ?? []
+    if (activeWinnerIndex + 1 < winners.length) {
+      activeWinnerIndex += 1
+      showHandResult(result)
+      return
+    }
+  }
+  if (result['type'] === 'match_finished') {
+    const winners = lastHandResult?.['type'] === 'hand_result'
+      ? (lastHandResult['winners'] as Array<Record<string, unknown>>) ?? []
+      : []
+    if (activeWinnerIndex + 1 < winners.length) {
+      activeWinnerIndex += 1
+      showMatchResult(result)
+      return
+    }
+    if (activeMatchMode === 'room') {
+      ;(ui('btn-new-game') as HTMLButtonElement).disabled = true
+      ;(ui('btn-result-exit') as HTMLButtonElement).disabled = true
+      send({ type: 'return_room' })
+    } else {
+      closeResultOverlay()
+      showLobby()
+    }
+    return
+  }
+  requestHandContinue()
+  closeResultOverlay()
 }
 
 // ---------------------------------------------------------------------------
@@ -820,17 +1497,6 @@ function updatePlayerStatus(seat: number, connected: boolean, isBot?: boolean): 
   render()
 }
 
-function callSourceLabel(callType: string, seat: number, fromSeat: number): string {
-  if (callType === 'concealed_quad_declare') return t('controls.concealedKong')
-  if (callType === 'upgraded_quad_declare') return t('controls.addedKong')
-  const name: Record<string, TranslationKey> = {
-    straight_call: 'controls.eat', triplet_call: 'controls.pong', direct_quad_call: 'controls.exposedKong',
-  }
-  const relation: Record<number, TranslationKey> = { 1: 'seat.next', 2: 'seat.opposite', 3: 'seat.previous' }
-  const dist = (fromSeat - seat + 4) % 4
-  return `${name[callType] ? t(name[callType]) : callType}-${t(relation[dist] ?? 'seat.number', { seat: fromSeat })}`
-}
-
 function callLabel(callType: string): string {
   const labels: Record<string, TranslationKey> = {
     straight_call: 'controls.eat',
@@ -842,38 +1508,13 @@ function callLabel(callType: string): string {
   return labels[callType] ? t(labels[callType]) : callType
 }
 
-function makeCallStr(callType: string, tiles: string[], seat: number, fromSeat: number, claimedTile: string | null): string {
-  const source = callSourceLabel(callType, seat, fromSeat)
-  const ordered = [...tiles]
-  let claimedIndex = -1
-
-  if (callType === 'straight_call' && claimedTile) {
-    const rest = ordered.filter(t => t !== claimedTile).sort(tileCompare)
-    ordered.splice(0, ordered.length, claimedTile, ...rest)
-    claimedIndex = 0
-  } else if ((callType === 'triplet_call' || callType === 'direct_quad_call') && claimedTile) {
-    const dist = (fromSeat - seat + 4) % 4
-    claimedIndex = dist === 3 ? 0 : dist === 2 ? 1 : ordered.length - 1
-  }
-
-  return `${callType}|${source}|${claimedIndex}|[${ordered.join('')}]`
-}
-
-function replaceTripletWithUpgradedQuad(calls: string[], tiles: string[]): string[] {
-  const tile = tiles[0]
-  const next = [...calls]
-  const idx = next.findIndex(c => c.startsWith('triplet_call|') && parseTiles(c).every(t => t === tile))
-  const oldParts = idx >= 0 ? next[idx].split('|') : []
-  const label = idx >= 0 ? `${next[idx].split('|')[1]} + ${t('controls.addedKong')}` : t('controls.addedKong')
-  const claimedIndex = oldParts.length >= 4 ? oldParts[2] : '-1'
-  const call = `upgraded_quad_declare|${label}|${claimedIndex}|[${tiles.join('')}]`
-  if (idx >= 0) next[idx] = call
-  else next.push(call)
-  return next
-}
-
 function straightTripletCountFrom(m: Record<string, unknown>, fallback: number): number {
   return (m['straight_triplet_count'] as number | undefined) ?? fallback
+}
+
+function handCountFromMessage(value: unknown): number | null {
+  const count = Number(value)
+  return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : null
 }
 
 function parseWaitOptions(value: unknown): WaitOption[] {
@@ -886,14 +1527,49 @@ function parseWaitOptions(value: unknown): WaitOption[] {
       discard: raw.discard,
       waits: raw.waits.filter((tile): tile is string => typeof tile === 'string'),
       outs: Math.max(0, Math.floor(raw.outs)),
+      details: parseTenpaiDetails(raw.details),
     }]
   })
 }
 
-function parseTiles(callStr: string): string[] {
-  const parts = callStr.split('|')
-  const inner = parts.slice(parts.length >= 4 ? 3 : 2).join('|').replace(/[\[\]]/g, '')
-  return inner.match(/(?:Wh|[1-9][bcdBCD]|[ESWNRG])/g) ?? []
+function parseTenpaiDetails(value: unknown): TenpaiDetails | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const waits = (Array.isArray(raw.waits) ? raw.waits : []).flatMap((item): TenpaiWait[] => {
+    if (!item || typeof item !== 'object') return []
+    const row = item as Record<string, unknown>
+    if (typeof row.tile !== 'string') return []
+    return [{
+      tile: row.tile,
+      remaining: Math.max(0, Math.floor(Number(row.remaining) || 0)),
+      ron: Math.max(0, Math.floor(Number(row.ron) || 0)),
+      tsumo: Math.max(0, Math.floor(Number(row.tsumo) || 0)),
+      ron_ok: row.ron_ok === true,
+      tsumo_ok: row.tsumo_ok === true,
+      tsumo_waived: row.tsumo_waived === true,
+    }]
+  })
+  if (!waits.length) return null
+  return {
+    pass_count: Math.max(0, Math.floor(Number(raw.pass_count) || 0)),
+    declared_wait: raw.declared_wait === true,
+    concealed: raw.concealed === true,
+    threshold: Math.max(0, Math.floor(Number(raw.threshold) || 0)),
+    waits,
+  }
+}
+
+function parseDeclaredWaitMarks(value: unknown): Record<number, DeclaredWaitMark> {
+  const result: Record<number, DeclaredWaitMark> = {}
+  if (!value || typeof value !== 'object') return result
+  for (const [seat, item] of Object.entries(value as Record<string, unknown>)) {
+    if (!item || typeof item !== 'object') continue
+    const raw = item as Record<string, unknown>
+    const riverIndex = Number(raw.river_index)
+    if (typeof raw.tile !== 'string' || !Number.isFinite(riverIndex)) continue
+    result[Number(seat)] = { tile: raw.tile, riverIndex }
+  }
+  return result
 }
 
 function lastRiverTile(seat: number): string | null {
@@ -903,17 +1579,6 @@ function lastRiverTile(seat: number): string | null {
 
 function isDiscardClaim(callType: string): boolean {
   return callType === 'straight_call' || callType === 'triplet_call' || callType === 'direct_quad_call'
-}
-
-function tileCompare(a: string, b: string): number {
-  return tileRank(a) - tileRank(b)
-}
-
-function tileRank(tile: string): number {
-  const suit = tile.match(/[bcd]$/)?.[0] ?? tile
-  const suitRank: Record<string, number> = { c: 0, d: 10, b: 20, E: 30, S: 31, W: 32, N: 33, Wh: 34, G: 35, R: 36 }
-  const value = Number(tile[0])
-  return (suitRank[suit] ?? suitRank[tile] ?? 99) + (Number.isFinite(value) ? value : 0)
 }
 
 function seatLabel(seat: number): string {
@@ -948,12 +1613,25 @@ function profileValue(value: number): string {
   return new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(value)
 }
 
-function renderProfileSummary(): void {
-  const box = ui('profile-box')
-  if (box.style.display !== 'none') renderProfileSection()
+function displayFanName(fan: { name_c?: unknown; name_e?: unknown }): string {
+  const traditional = String(fan.name_c ?? '')
+  if (getLocale() === 'en') return String(fan.name_e ?? traditional)
+  if (getLocale() === 'zh-Hans') {
+    return Array.from(traditional, (character) => simplifiedFanCharacters[character] ?? character).join('')
+  }
+  return traditional
 }
 
-function appendProfileStat(container: HTMLElement, label: TranslationKey, value: string): void {
+function signedRating(tenths: number): string {
+  return `${tenths >= 0 ? '+' : ''}${(tenths / 10).toFixed(1)}`
+}
+
+function renderProfileSummary(): void {
+  const box = ui('profile-box')
+  if ((box as HTMLDialogElement).open) renderProfileSection()
+}
+
+function appendProfileStat(container: HTMLElement, label: TranslationKey, value: string, detail = ''): void {
   const stat = document.createElement('div')
   stat.className = 'profile-stat'
   const caption = document.createElement('span')
@@ -961,25 +1639,156 @@ function appendProfileStat(container: HTMLElement, label: TranslationKey, value:
   const strong = document.createElement('strong')
   strong.textContent = value
   stat.append(caption, strong)
+  if (detail) {
+    const note = document.createElement('small')
+    note.className = 'profile-stat-detail'
+    note.textContent = detail
+    stat.appendChild(note)
+  }
   container.appendChild(stat)
+}
+
+function renderProfileTopWin(win: ProfileWin): HTMLElement {
+  const row = document.createElement('div')
+  row.className = 'profile-top-win'
+
+  const main = document.createElement('div')
+  main.className = 'profile-top-win-main'
+  const tileRow = document.createElement('div')
+  tileRow.className = 'profile-top-win-tiles result-hand-tiles'
+  const handTiles = [...(win.hand ?? [])]
+  const winningTile = win.winning_tile || handTiles[handTiles.length - 1] || ''
+  const winningIndex = handTiles.lastIndexOf(winningTile)
+  if (winningIndex >= 0) handTiles.splice(winningIndex, 1)
+  for (const tile of sortTiles(handTiles)) tileRow.appendChild(makeTile(tile))
+  for (const call of win.calls ?? []) tileRow.appendChild(renderCall(call, { showSource: false }))
+  if (winningTile) {
+    const plus = document.createElement('span')
+    plus.className = 'result-hand-plus'
+    plus.textContent = '+'
+    tileRow.append(plus, makeTile(winningTile))
+  }
+  main.appendChild(tileRow)
+
+  const fanRow = document.createElement('div')
+  fanRow.className = 'profile-top-win-fans'
+  for (const fan of win.fans ?? []) {
+    const tag = document.createElement('span')
+    tag.className = 'profile-top-win-fan'
+    const name = document.createElement('span')
+    name.className = 'profile-top-win-fan-name'
+    name.textContent = displayFanName(fan)
+    tag.title = name.textContent
+    tag.appendChild(name)
+    if (Number(fan.value ?? 0) > 0) {
+      const value = document.createElement('span')
+      const level = Math.min(8, Math.max(1, Math.round(Number(fan.level ?? 1))))
+      value.className = `profile-top-win-fan-points fan-level-${level}`
+      value.textContent = profileValue(Number(fan.value))
+      tag.appendChild(value)
+    }
+    fanRow.appendChild(tag)
+  }
+  main.appendChild(fanRow)
+
+  const result = document.createElement('div')
+  result.className = 'profile-top-win-result'
+  const score = document.createElement('div')
+  score.className = 'profile-top-win-score'
+  score.textContent = profileValue(win.base_score)
+  const tags = document.createElement('div')
+  tags.className = 'profile-top-win-tags'
+  if (win.overtime) tags.appendChild(resultTag(t('result.overtime'), 'result-tag-overtime'))
+  tags.appendChild(resultTag(t(win.win_type === 'tsumo' ? 'result.tsumo' : 'result.ron'), 'result-tag-win-type'))
+  result.append(score, tags)
+
+  row.append(main, result)
+  return row
+}
+
+function renderProfileTopWins(container: HTMLElement): void {
+  const section = document.createElement('section')
+  section.className = 'profile-top-wins-section'
+  const heading = document.createElement('h3')
+  heading.textContent = t('profile.topWinsTitle')
+  section.appendChild(heading)
+  const wins = (activeProfile?.top_wins ?? []).slice(0, 3)
+  if (!wins.length) {
+    const empty = document.createElement('p')
+    empty.className = 'panel-description'
+    empty.textContent = t('profile.topWinsEmpty')
+    section.appendChild(empty)
+  } else {
+    const list = document.createElement('div')
+    list.className = 'profile-top-wins'
+    for (const win of wins) list.appendChild(renderProfileTopWin(win))
+    section.appendChild(list)
+  }
+  container.appendChild(section)
 }
 
 function renderProfileSection(): void {
   const content = ui('profile-content')
   content.innerHTML = ''
+  ui('profile-dialog-title').textContent = activeUser?.username ?? t('profile.dialogTitle')
+  ui('profile-dialog-rating').textContent = `${t('profile.rating')} ${activeProfile?.rating.toFixed(1) ?? '—'}`
+
+  const emailButton = document.createElement('button')
+  emailButton.type = 'button'
+  emailButton.className = 'secondary'
+  emailButton.hidden = true
+  content.append(emailButton)
+  void api('/api/account/email').then(status => {
+    if (!emailButton.isConnected) return
+    emailButton.hidden = false
+    emailButton.textContent = status.verified ? t('email.verified') : t('email.verify')
+    emailButton.onclick = () => {
+      if (status.verified) {
+        alert(t('email.locked'))
+        return
+      }
+      if (!status.available) {
+        alert(t('email.unavailable'))
+        return
+      }
+      openEmailDialog(false, status.email)
+    }
+  }).catch(() => undefined)
+
   if (!activeProfile) {
-    content.textContent = t('profile.loadingReplay')
+    const loading = document.createElement('p')
+    loading.className = 'panel-description'
+    loading.textContent = t('profile.loadingReplay')
+    content.appendChild(loading)
     return
   }
 
   const stats = document.createElement('div')
   stats.className = 'profile-stats'
-  appendProfileStat(stats, 'profile.games', profileValue(activeProfile.games))
-  appendProfileStat(stats, 'profile.wins', profileValue(activeProfile.wins))
-  appendProfileStat(stats, 'profile.draws', profileValue(activeProfile.draws))
-  appendProfileStat(stats, 'profile.losses', profileValue(activeProfile.losses))
-  appendProfileStat(stats, 'profile.winRate', `${Math.round(activeProfile.win_rate * 100)}%`)
-  appendProfileStat(stats, 'profile.averageScore', profileValue(activeProfile.average_score))
+  appendProfileStat(stats, 'profile.hands', profileValue(activeProfile.hands),
+    t('profile.handsDetail', { rounds: profileValue(activeProfile.rounds) }))
+  appendProfileStat(stats, 'profile.ronWins', profileValue(activeProfile.ron_wins))
+  appendProfileStat(stats, 'profile.tsumoWins', profileValue(activeProfile.tsumo_wins))
+
+  const level = document.createElement('div')
+  level.className = 'level-progress'
+  const levelTitle = document.createElement('strong')
+  levelTitle.textContent = t('profile.level', { level: activeProfile.level })
+  const levelDetail = document.createElement('div')
+  if (activeProfile.next_level_exp === null) {
+    levelDetail.textContent = t('profile.maxLevel', { exp: profileValue(activeProfile.total_exp) })
+  } else {
+    levelDetail.textContent = t('profile.levelProgress', {
+      current: profileValue(activeProfile.total_exp),
+      next: profileValue(activeProfile.next_level_exp),
+      percent: Math.floor(activeProfile.level_progress * 100),
+    })
+  }
+  const bar = document.createElement('progress')
+  bar.max = 1
+  bar.value = activeProfile.level_progress
+  bar.setAttribute('aria-label', levelTitle.textContent)
+  level.append(levelTitle, levelDetail, bar)
 
   const heading = document.createElement('h3')
   heading.textContent = t('profile.recentMatches')
@@ -996,6 +1805,7 @@ function renderProfileSection(): void {
     details.className = 'replay-item'
     const summary = document.createElement('summary')
     summary.textContent = `${formatDateTime(match.finished_at)} · ${matchLengthLabel(match.length)} · ${t('profile.rank', { rank: match.rank })} · ${t('profile.score', { score: profileValue(match.score) })}`
+    if (match.rating_delta_tenths !== null) summary.textContent += ` · Rating ${signedRating(match.rating_delta_tenths)}`
     const button = document.createElement('button')
     button.className = 'ghost-action'
     button.textContent = t('profile.loadReplay')
@@ -1025,16 +1835,281 @@ function renderProfileSection(): void {
     details.append(summary, button)
     list.appendChild(details)
   }
-  content.append(stats, heading, list)
+  content.append(level, stats)
+  renderProfileTopWins(content)
+  content.append(heading, list)
+}
+
+function closeLobbyPanels(except?: string): void {
+  for (const [boxId, buttonId] of [
+    ['profile-box', 'profile-btn'], ['achievements-box', 'achievements-btn'], ['fans-box', 'fans-btn'],
+  ]) {
+    if (boxId === except) continue
+    const dialog = ui(boxId) as HTMLDialogElement
+    if (dialog.open) dialog.close()
+    ui(buttonId).setAttribute('aria-expanded', 'false')
+  }
+}
+
+function renderAchievements(): void {
+  const content = ui('achievements-content')
+  content.replaceChildren()
+  for (const item of activeAchievements) {
+    const row = document.createElement('div')
+    row.className = 'achievement-entry'
+    const title = document.createElement('strong')
+    title.textContent = t(`achievements.${item.id}` as TranslationKey)
+    const status = document.createElement('span')
+    status.textContent = t(item.claimed_at ? 'achievements.claimed' : item.unlocked_at ? 'achievements.unlocked' : 'achievements.locked')
+    const description = document.createElement('p')
+    description.textContent = t(`achievements.${item.id}.desc` as TranslationKey)
+    row.append(title, status, description)
+    if (item.unlocked_at && !item.claimed_at) {
+      const button = document.createElement('button')
+      button.textContent = t('achievements.claim', { reward: profileValue(item.reward) })
+      button.onclick = async () => {
+        button.disabled = true
+        try {
+          const response = await api(`/api/achievements/${item.id}/claim`, { method: 'POST' })
+          activeProfile = response.profile as ProfileSummary
+          activeAchievements = response.achievements as Achievement[]
+          renderAchievements()
+          renderProfileSummary()
+        } catch (error) {
+          button.disabled = false
+          status.textContent = formatApiError(error instanceof ApiError ? error.detail : undefined)
+        }
+      }
+      row.appendChild(button)
+    }
+    content.appendChild(row)
+  }
+}
+
+function renderFanCatalog(): void {
+  const content = ui('fans-content')
+  const fansBox = ui('fans-box')
+  fansBox.classList.remove('is-detail')
+  content.replaceChildren()
+  const levelFilter = ui('fans-level-filter')
+  levelFilter.replaceChildren()
+  const levels = new Map<number, FanEntry[]>()
+  for (const fan of activeFans) levels.set(fan.level, [...(levels.get(fan.level) ?? []), fan])
+  const makeLevelButton = (label: string, level: number | null) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'ghost-action'
+    button.textContent = label
+    button.setAttribute('aria-pressed', String(activeFanLevel === level))
+    button.addEventListener('click', () => {
+      activeFanLevel = level
+      renderFanCatalog()
+      ;(ui('fans-level-filter').querySelector('[aria-pressed="true"]') as HTMLButtonElement | null)?.focus()
+    })
+    levelFilter.appendChild(button)
+  }
+  makeLevelButton(t('fans.levelAll'), null)
+  for (const level of [...levels.keys()].sort((a, b) => a - b)) {
+    makeLevelButton(t('fans.levelTitle', { level }), level)
+  }
+  ;(ui('fans-win-filter') as HTMLSelectElement).value = activeFanWinFilter
+  let visibleCount = 0
+  for (const [level, fans] of [...levels.entries()].sort((a, b) => b[0] - a[0])) {
+    if (activeFanLevel !== null && level !== activeFanLevel) continue
+    const visibleFans = fans.filter((fan) => matchesFanSearch(fan, activeFanSearch)
+      && (activeFanWinFilter === 'all' || (activeFanWinFilter === 'won' ? fan.count > 0 : fan.count === 0)))
+    if (!visibleFans.length) continue
+    visibleCount += visibleFans.length
+    const earned = fans.filter((fan) => fan.count > 0).length
+    const ratio = earned / fans.length
+    const group = document.createElement('section')
+    group.className = `fan-level-group fan-level-${level}`
+    const progress = document.createElement('div')
+    progress.className = 'fan-level-meter'
+    progress.setAttribute('role', 'progressbar')
+    progress.setAttribute('aria-label', t('fans.levelTitle', { level }))
+    progress.setAttribute('aria-valuemin', '0')
+    progress.setAttribute('aria-valuemax', String(fans.length))
+    progress.setAttribute('aria-valuenow', String(earned))
+    const fill = document.createElement('span')
+    fill.className = 'fan-level-fill'
+    fill.style.width = `${ratio * 100}%`
+    const levelName = document.createElement('strong')
+    levelName.textContent = t('fans.levelTitle', { level })
+    const levelCount = document.createElement('span')
+    levelCount.className = 'fan-level-count'
+    levelCount.textContent = `${earned}/${fans.length}`
+    const levelSummary = document.createElement('div')
+    levelSummary.className = 'fan-level-summary'
+    const levelStats = activeFanLevelStats[level] ?? { some: 0, all: 0 }
+    const population = document.createElement('div')
+    population.className = 'fan-level-player-stats'
+    population.textContent = t('fans.levelPlayers', {
+      some: fanPlayerPercent(levelStats.some), all: fanPlayerPercent(levelStats.all),
+    })
+    levelSummary.append(levelCount, population)
+    progress.append(fill, levelName, levelSummary)
+    const entries = document.createElement('div')
+    entries.className = 'fan-level-entries'
+    for (const fan of visibleFans) {
+      const row = document.createElement('div')
+      const overtimeWins = fan.overtime_count ?? 0
+      const regularWins = fan.regular_count ?? fan.count - overtimeWins
+      const winFrame = !fan.count ? '' : regularWins > 0 ? ' has-regular-wins' : ' overtime-only'
+      row.className = `fan-entry fan-level-${fan.level}${winFrame}`
+      const header = document.createElement('div')
+      header.className = 'fan-entry-header'
+      const name = document.createElement('strong')
+      name.className = 'fan-name'
+      name.textContent = displayFanName(fan)
+      const score = document.createElement('span')
+      score.className = 'fan-score-tag'
+      score.textContent = t('fans.score', { score: profileValue(fan.value) })
+      header.append(name)
+      const body = document.createElement('div')
+      body.className = `fan-entry-body ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
+      const count = document.createElement('strong')
+      count.className = `fan-count ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
+      count.textContent = String(fan.count)
+      const breakdown = document.createElement('small')
+      breakdown.className = 'fan-count-breakdown'
+      breakdown.textContent = t('fans.countBreakdown', { regular: regularWins, overtime: overtimeWins })
+      const countLabel = document.createElement('span')
+      countLabel.className = 'fan-count-label'
+      countLabel.textContent = t('fans.winCount')
+      const countHeading = document.createElement('div')
+      countHeading.className = 'fan-count-heading'
+      countHeading.append(count, countLabel)
+      body.append(countHeading, breakdown)
+      const footer = document.createElement('div')
+      footer.className = 'fan-entry-footer'
+      const playerRate = document.createElement('span')
+      playerRate.className = 'fan-player-rate'
+      playerRate.textContent = t('fans.playerRate', { percent: fanPlayerPercent(fan.players) })
+      footer.append(playerRate)
+      body.appendChild(footer)
+      row.append(header, body, score)
+      appendFanExplanation(row, fan)
+      entries.appendChild(row)
+    }
+    group.append(progress, entries)
+    content.appendChild(group)
+  }
+  if (!visibleCount) {
+    const empty = document.createElement('p')
+    empty.className = 'fan-no-results'
+    empty.textContent = t('fans.noResults')
+    content.appendChild(empty)
+  }
+}
+
+function fanPlayerPercent(playerCount: number): string {
+  if (!activeFanPlayerCount || !playerCount) return '0'
+  const percent = playerCount * 100 / activeFanPlayerCount
+  return percent < 0.01 ? '<0.01' : percent.toFixed(2).replace(/\.?0+$/, '')
+}
+
+function displayFanDescription(fan: FanEntry): string {
+  const text = getLocale() === 'en'
+    ? (fan.desc_e || fan.desc_c || '')
+    : (fan.desc_c || fan.desc_e || '')
+  if (getLocale() !== 'zh-Hans') return text
+  return Array.from(text, (character) => simplifiedFanCharacters[character] ?? character).join('')
+}
+
+function appendFanExplanation(content: HTMLElement, fan: FanEntry): void {
+  const detail = document.createElement('section')
+  detail.className = 'fan-inline-detail'
+
+  const exampleSection = document.createElement('section')
+  exampleSection.className = 'fan-detail-section fan-detail-example'
+  const exampleTitle = document.createElement('h4')
+  exampleTitle.textContent = t('fans.example')
+  exampleSection.appendChild(exampleTitle)
+  if (fan.example) {
+    const tiles = document.createElement('div')
+    tiles.className = 'fan-example-tiles'
+    for (const tile of sortTiles(fan.example.hand)) tiles.appendChild(makeTile(tile))
+    if (fan.example.calls.length) {
+      const melds = document.createElement('span')
+      melds.className = 'fan-example-calls'
+      for (const call of fan.example.calls) melds.appendChild(renderCall(call, { showSource: false }))
+      tiles.appendChild(melds)
+    }
+    if (fan.example.winning_tile) {
+      const plus = document.createElement('span')
+      plus.className = 'fan-example-plus'
+      plus.textContent = '+'
+      tiles.append(plus, makeTile(fan.example.winning_tile))
+    }
+    for (const item of fanExampleTags(fan.example)) {
+      const pattern = activeFans.find(candidate => candidate.id === item.id)
+      if (!pattern) continue
+      const tag = document.createElement('span')
+      tag.className = 'fan-example-tag'
+      const name = item.id === 501 ? t('fans.selfDraw') : displayFanName(pattern)
+      tag.textContent = item.selfDrawn ? `${name}-${t('fans.selfDraw')}` : name
+      tiles.appendChild(tag)
+    }
+    exampleSection.appendChild(tiles)
+  } else {
+    const empty = document.createElement('p')
+    empty.className = 'panel-description'
+    empty.textContent = t('fans.exampleUnavailable')
+    exampleSection.appendChild(empty)
+  }
+
+  const description = document.createElement('section')
+  description.className = 'fan-detail-section fan-detail-description'
+  const descriptionTitle = document.createElement('h4')
+  descriptionTitle.textContent = t('fans.description')
+  const descriptionText = document.createElement('p')
+  descriptionText.textContent = displayFanDescription(fan)
+  description.append(descriptionTitle, descriptionText)
+
+  detail.append(exampleSection, description)
+  content.appendChild(detail)
+}
+
+async function toggleCatalog(boxId: 'achievements-box' | 'fans-box'): Promise<void> {
+  const box = ui(boxId)
+  const buttonId = boxId === 'achievements-box' ? 'achievements-btn' : 'fans-btn'
+  const opening = !(box as HTMLDialogElement).open
+  closeLobbyPanels(opening ? boxId : undefined)
+  if (opening) {
+    ;(box as HTMLDialogElement).showModal()
+  } else {
+    (box as HTMLDialogElement).close()
+  }
+  ui(buttonId).setAttribute('aria-expanded', String(opening))
+  if (!opening) return
+  const content = ui(boxId === 'achievements-box' ? 'achievements-content' : 'fans-content')
+  content.textContent = t('profile.loadingReplay')
+  try {
+    if (boxId === 'achievements-box') {
+      activeAchievements = (await api('/api/achievements')).achievements as Achievement[]
+      renderAchievements()
+    } else {
+      const catalog = await api('/api/fans')
+      activeFans = catalog.fans as FanEntry[]
+      activeFanPlayerCount = catalog.player_count as number
+      activeFanLevelStats = catalog.level_stats as Record<number, FanLevelStats>
+      renderFanCatalog()
+    }
+  } catch {
+    content.textContent = t('profile.loadError')
+  }
 }
 
 async function toggleProfileSection(): Promise<void> {
-  const box = ui('profile-box')
-  const opening = box.style.display === 'none'
-  box.style.display = opening ? '' : 'none'
+  const box = ui('profile-box') as HTMLDialogElement
+  const opening = !box.open
+  closeLobbyPanels(opening ? 'profile-box' : undefined)
+  if (opening) box.showModal()
+  else box.close()
   ui('profile-btn').setAttribute('aria-expanded', String(opening))
   if (!opening) return
-  ui('profile-content').textContent = t('profile.loadingReplay')
+  renderProfileSection()
   try {
     const [profile, replays] = await Promise.all([api('/api/profile'), api('/api/replays')])
     activeProfile = profile as ProfileSummary
@@ -1042,53 +2117,15 @@ async function toggleProfileSection(): Promise<void> {
     renderProfileSummary()
     renderProfileSection()
   } catch {
-    ui('profile-content').textContent = t('profile.loadError')
+    renderProfileSection()
+    const error = document.createElement('p')
+    error.className = 'panel-description'
+    error.textContent = t('profile.loadError')
+    ui('profile-content').appendChild(error)
   }
 }
 
 // ---------------------------------------------------------------------------
-async function toggleFanCatalog(): Promise<void> {
-  const box = ui('fans-box') as HTMLDialogElement
-  const opening = !box.open
-  if (opening) box.showModal()
-  else box.close()
-  ui('fans-btn').setAttribute('aria-expanded', String(opening))
-  if (!opening) return
-  const content = ui('fans-content')
-  content.textContent = t('profile.loadingReplay')
-  try {
-    const response = await api('/api/fans')
-    content.replaceChildren()
-    for (const fan of response.fans as Array<{name_c: string; value: number; count: number; regular_count: number; overtime_count: number}>) {
-      const card = document.createElement('article')
-      card.className = `fan-entry${fan.regular_count > 0 ? ' has-regular-wins' : fan.overtime_count > 0 ? ' overtime-only' : ''}`
-      const title = document.createElement('strong')
-      title.textContent = fan.name_c
-      const score = document.createElement('span')
-      score.textContent = `${fan.value} ${t('result.points')}`
-      const count = document.createElement('span')
-      count.className = 'fan-count'
-      count.textContent = String(fan.count)
-      const countLabel = document.createElement('small')
-      countLabel.textContent = t('fans.winCount')
-      const breakdown = document.createElement('small')
-      breakdown.className = 'fan-count-breakdown'
-      breakdown.textContent = t('fans.countBreakdown', { regular: fan.regular_count, overtime: fan.overtime_count })
-      card.append(title, score, count, countLabel, breakdown)
-      content.appendChild(card)
-    }
-  } catch {
-    content.textContent = t('profile.loadError')
-  }
-}
-
-ui('fans-btn').addEventListener('click', () => void toggleFanCatalog())
-;(ui('fans-box') as HTMLDialogElement).addEventListener('close', () => ui('fans-btn').setAttribute('aria-expanded', 'false'))
-ui('fans-close').addEventListener('click', () => {
-  ;(ui('fans-box') as HTMLDialogElement).close()
-  ui('fans-btn').setAttribute('aria-expanded', 'false')
-})
-
 // New game button
 // ---------------------------------------------------------------------------
 
@@ -1109,6 +2146,9 @@ document.getElementById('wait-info-toggle')?.addEventListener('click', () => {
   const opening = panel.hidden
   panel.hidden = !opening
   button.setAttribute('aria-expanded', String(opening))
+  if (opening) {
+    setTenpaiPanelOpen(false)
+  }
 })
 
 document.getElementById('wait-info-close')?.addEventListener('click', () => {
@@ -1116,13 +2156,61 @@ document.getElementById('wait-info-close')?.addEventListener('click', () => {
   ui('wait-info-toggle').setAttribute('aria-expanded', 'false')
 })
 
+function setTenpaiPanelOpen(open: boolean): void {
+  ui('tenpai-info-panel').hidden = !open
+  document.getElementById('player-area')?.classList.toggle('tenpai-panel-open', open)
+  for (const id of ['tenpai-info-toggle', 'tenpai-hand-toggle']) {
+    document.getElementById(id)?.setAttribute('aria-expanded', String(open))
+  }
+}
+
+function toggleTenpaiPanel(): void {
+  const opening = ui('tenpai-info-panel').hidden
+  setTenpaiPanelOpen(opening)
+  if (opening) {
+    ui('wait-info-panel').hidden = true
+    ui('wait-info-toggle').setAttribute('aria-expanded', 'false')
+  }
+}
+
+document.getElementById('tenpai-info-toggle')?.addEventListener('click', toggleTenpaiPanel)
+document.getElementById('tenpai-hand-toggle')?.addEventListener('click', toggleTenpaiPanel)
+
+document.getElementById('tenpai-info-close')?.addEventListener('click', () => {
+  setTenpaiPanelOpen(false)
+})
+
+function closeDeclareWaitMode(): void {
+  updateStore({ declareWaitMode: false, declareWaitSelection: null })
+  render()
+}
+
+document.getElementById('declare-wait-cancel')?.addEventListener('click', closeDeclareWaitMode)
+document.getElementById('declare-wait-continue')?.addEventListener('click', () => {
+  const tile = store.declareWaitSelection
+  if (!tile || !store.myTurnOptions.includes('declare_wait')) return
+  send({ type: 'self_action', action: 'declare_wait', tile, turn_id: store.turnId ?? undefined })
+  updateStore({ declareWaitMode: false, declareWaitSelection: null, myTurnOptions: [], waitOptions: [] })
+  render()
+})
+
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || (ui('fans-box') as HTMLDialogElement).open) return
+  if (store.declareWaitMode) {
+    closeDeclareWaitMode()
+    return
+  }
   const waitPanel = ui('wait-info-panel')
   if (!waitPanel.hidden) {
     waitPanel.hidden = true
     ui('wait-info-toggle').setAttribute('aria-expanded', 'false')
     ui('wait-info-toggle').focus()
+    return
+  }
+  const tenpaiPanel = ui('tenpai-info-panel')
+  if (!tenpaiPanel.hidden) {
+    setTenpaiPanelOpen(false)
+    ui('tenpai-info-toggle').focus()
     return
   }
   const log = ui('log-container')
@@ -1132,10 +2220,12 @@ document.addEventListener('keydown', (event) => {
   ui('log-toggle').focus()
 })
 
-document.getElementById('btn-new-game')?.addEventListener('click', () => {
-  document.getElementById('result-overlay')!.classList.add('hidden')
-  // Reconnect
-  window.location.reload()
+ui('btn-new-game').addEventListener('click', continueFromResult)
+ui('btn-result-exit').addEventListener('click', () => {
+  if (activeMatchMode !== 'room' || activeResult?.type !== 'match_finished') return
+  ;(ui('btn-new-game') as HTMLButtonElement).disabled = true
+  ;(ui('btn-result-exit') as HTMLButtonElement).disabled = true
+  send({ type: 'leave_room' })
 })
 
 // ---------------------------------------------------------------------------
@@ -1145,6 +2235,10 @@ document.getElementById('btn-new-game')?.addEventListener('click', () => {
 setStatus(message('status.connecting'))
 initFairnessFooter()
 onMessage(handleMessage)
+initActionPreferences(() => {
+  applyAutomaticActions()
+  render()
+})
 initKeyboardShortcuts(render)
 
 onLocaleChange(() => {
@@ -1154,7 +2248,9 @@ onLocaleChange(() => {
   if (currentRooms.length || ui('room-list').textContent) renderRooms(currentRooms)
   if (activeRoom) renderRoom(activeRoom)
   renderProfileSummary()
-  if (ui('profile-box').style.display !== 'none') renderProfileSection()
+  if ((ui('profile-box') as HTMLDialogElement).open) renderProfileSection()
+  if ((ui('achievements-box') as HTMLDialogElement).open) renderAchievements()
+  if ((ui('fans-box') as HTMLDialogElement).open) renderFanCatalog()
   render()
   if (activeResult?.type === 'match_finished') showMatchResult(activeResult)
   if (activeResult?.type === 'hand_result') showHandResult(activeResult)
@@ -1182,7 +2278,8 @@ async function signIn(path: string): Promise<void> {
   authErrorDetail = undefined
   ui('auth-error').textContent = ''
   try {
-    const result = await api(path, { method: 'POST', body: JSON.stringify({ username, password }) })
+    const email = (ui('auth-email') as HTMLInputElement).value.trim()
+    const result = await api(path, { method: 'POST', body: JSON.stringify({ username, password, ...(authMode === 'register' ? { email, language: getLocale() } : {}) }) })
     activeUser = result.user
     clearAuthHash()
     connectLobby()
@@ -1206,21 +2303,46 @@ ui('logout-btn').addEventListener('click', async () => {
 })
 ui('profile-btn').setAttribute('aria-expanded', 'false')
 ui('profile-btn').addEventListener('click', () => void toggleProfileSection())
-ui('profile-collapse-btn').addEventListener('click', () => {
-  ui('profile-box').style.display = 'none'
-  ui('profile-btn').setAttribute('aria-expanded', 'false')
+ui('profile-collapse-btn').addEventListener('click', () => closeLobbyPanels())
+ui('achievements-btn').setAttribute('aria-expanded', 'false')
+ui('fans-btn').setAttribute('aria-expanded', 'false')
+ui('achievements-btn').addEventListener('click', () => void toggleCatalog('achievements-box'))
+ui('battle-fans').addEventListener('click', () => void toggleCatalog('fans-box'))
+ui('fans-btn').addEventListener('click', () => void toggleCatalog('fans-box'))
+ui('fans-search-form').addEventListener('submit', (event) => {
+  event.preventDefault()
+  activeFanSearch = (ui('fans-search') as HTMLInputElement).value.trim()
+  renderFanCatalog()
+  ui('fans-content').scrollTop = 0
 })
+ui('fans-win-filter').addEventListener('change', (event) => {
+  activeFanWinFilter = (event.currentTarget as HTMLSelectElement).value as FanWinFilter
+  renderFanCatalog()
+})
+ui('achievements-close').addEventListener('click', () => closeLobbyPanels())
+ui('fans-close').addEventListener('click', () => closeLobbyPanels())
+for (const [boxId, buttonId] of [
+  ['profile-box', 'profile-btn'], ['achievements-box', 'achievements-btn'], ['fans-box', 'fans-btn'],
+]) {
+  const dialog = ui(boxId) as HTMLDialogElement
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close() })
+  dialog.addEventListener('close', () => ui(buttonId).setAttribute('aria-expanded', 'false'))
+}
 ui('queue-btn').addEventListener('click', () => send({ type: 'queue_join', length: matchLength((ui('queue-length') as HTMLSelectElement).value) }))
 ui('queue-cancel-btn').addEventListener('click', () => send({ type: 'queue_leave', length: matchLength((ui('queue-length') as HTMLSelectElement).value) }))
 ui('create-room-btn').addEventListener('click', () => send({
   type: 'create_room', length: matchLength((ui('room-length') as HTMLSelectElement).value), visibility: 'private',
 }))
-ui('practice-btn').addEventListener('click', () => send({ type: 'practice_start', overtime: (ui('practice-overtime') as HTMLSelectElement).value === 'true' }))
+ui('practice-btn').addEventListener('click', () => send({
+  type: 'practice_start', overtime: (ui('practice-overtime') as HTMLSelectElement).value === 'true',
+}))
 ui('join-code-btn').addEventListener('click', () => send({
   type: 'join_room', code: (ui('join-code') as HTMLInputElement).value.trim(),
 }))
 ui('save-config-btn').addEventListener('click', () => {
-  send({ type: 'set_room_config', length: matchLength((ui('config-length') as HTMLSelectElement).value), bots: {}, overtime: (ui('config-overtime') as HTMLSelectElement).value === 'true' })
+  send({ type: 'set_room_config', length: matchLength((ui('config-length') as HTMLSelectElement).value),
+    bots: {}, no_elimination: (ui('config-no-elimination') as HTMLInputElement).checked,
+    overtime: (ui('config-overtime') as HTMLSelectElement).value === 'true' })
 })
 ui('start-room-btn').addEventListener('click', () => send({ type: 'start_room' }))
 ui('leave-room-btn').addEventListener('click', () => send({ type: 'leave_room' }))
@@ -1230,3 +2352,97 @@ void api('/api/me').then((result) => {
   clearAuthHash()
   connectLobby()
 }).catch(() => showAuth(authMode, false))
+
+const emailDialog = ui('account-email-dialog') as HTMLDialogElement
+const emailForm = ui('account-email-form') as HTMLFormElement
+const emailAddress = ui('account-email-address') as HTMLInputElement
+const emailCode = ui('account-email-code') as HTMLInputElement
+const recoveryUsername = ui('recovery-username') as HTMLInputElement
+const emailSendButton = ui('account-email-send') as HTMLButtonElement
+const emailRetryAt = { verify: 0, recover: 0 }
+let emailCooldownTimer: number | undefined
+let emailActionPending = false
+let recoveringPassword = false
+
+function renderEmailSendButton(): void {
+  window.clearTimeout(emailCooldownTimer)
+  const retryAt = emailRetryAt[recoveringPassword ? 'recover' : 'verify']
+  const seconds = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000))
+  emailSendButton.disabled = emailActionPending || seconds > 0
+  emailSendButton.textContent = seconds > 0 ? t('email.retryIn', { seconds }) : t('email.send')
+  if (seconds > 0 && emailDialog.open) {
+    emailCooldownTimer = window.setTimeout(renderEmailSendButton, 250)
+  }
+}
+
+function openEmailDialog(recovery: boolean, email = ''): void {
+  recoveringPassword = recovery
+  emailForm.reset()
+  emailAddress.value = email
+  recoveryUsername.value = recovery ? (ui('auth-username') as HTMLInputElement).value : ''
+  recoveryUsername.disabled = !recovery
+  recoveryUsername.required = recovery
+  ui('recovery-username-field').hidden = !recovery
+  ui('account-email-title').textContent = recovery ? t('email.recover') : t('email.verify')
+  ui('account-email-submit').textContent = recovery ? t('email.reset') : t('email.confirm')
+  ui('account-email-status').textContent = ''
+  emailDialog.showModal()
+  renderEmailSendButton()
+}
+
+async function submitEmailAction(sendCode: boolean): Promise<void> {
+  if (emailActionPending || (sendCode && emailSendButton.disabled)) return
+  if (!emailAddress.reportValidity() || (recoveringPassword && !recoveryUsername.reportValidity())) return
+  const code = emailCode.value.trim()
+  const status = ui('account-email-status')
+  if (!sendCode && !/^[0-9a-f]{8}$/i.test(code)) {
+    status.textContent = t('email.invalidCode')
+    return
+  }
+  const recovery = recoveringPassword
+  const endpoint = recovery ? (sendCode ? 'recovery/send' : 'recovery/reset') : (sendCode ? 'email/send' : 'email/verify')
+  const submitButton = ui('account-email-submit') as HTMLButtonElement
+  emailActionPending = true
+  submitButton.disabled = true
+  renderEmailSendButton()
+  try {
+    await api('/api/account/' + endpoint, {
+      method: 'POST',
+      body: JSON.stringify({
+        email: emailAddress.value.trim(),
+        language: getLocale(),
+        ...(recovery ? { username: recoveryUsername.value.trim() } : {}),
+        ...(sendCode ? {} : { code }),
+      }),
+    })
+    if (sendCode) {
+      emailRetryAt[recovery ? 'recover' : 'verify'] = Date.now() + 60_000
+      status.textContent = recovery ? t('email.recoverySent') : t('email.sent')
+      emailCode.focus()
+    } else {
+      emailCode.value = ''
+      if (recovery) {
+        status.textContent = t('email.passwordSent')
+      } else {
+        emailDialog.close()
+        renderProfileSection()
+        window.alert(t('email.complete'))
+      }
+    }
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : t('email.failed')
+  } finally {
+    emailActionPending = false
+    submitButton.disabled = false
+    renderEmailSendButton()
+  }
+}
+
+ui('forgot-password').onclick = () => openEmailDialog(true)
+ui('account-email-close').onclick = () => emailDialog.close()
+ui('account-email-send').onclick = () => { void submitEmailAction(true) }
+emailForm.onsubmit = event => {
+  event.preventDefault()
+  void submitEmailAction(false)
+}
+

@@ -1,5 +1,8 @@
 import { t } from '../i18n'
 
+declare const __TILE_IMAGES__: Record<string, string>
+const tileImages = __TILE_IMAGES__
+
 export function makeTile(tile: string | null, classes: string[] = []): HTMLElement {
   const div = document.createElement('div')
   div.className = ['tile', ...classes].join(' ')
@@ -11,13 +14,27 @@ export function makeTile(tile: string | null, classes: string[] = []): HTMLEleme
   const img = document.createElement('img')
   if (tile === null) {
     div.classList.add('face-down')
-    img.src = '/tiles/tile_back.png'
     img.alt = t('board.tile.faceDown')
   } else {
     div.dataset.tile = tile
-    img.src = `/tiles/${tile}.png`
     img.alt = tile
   }
+  const name = tile ?? 'tile_back'
+  const original = `/tiles/${name}.png`
+  img.onerror = () => {
+    if (img.src.startsWith('data:')) {
+      img.src = original
+      return
+    }
+    img.remove()
+    if (tile !== null) {
+      const label = document.createElement('span')
+      label.className = 'tile-fallback'
+      label.textContent = tile
+      div.appendChild(label)
+    }
+  }
+  img.src = tileImages[name] ?? original
   img.draggable = false
   div.appendChild(img)
   if (classes.includes('claimed-tile')) {

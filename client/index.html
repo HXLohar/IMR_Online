@@ -98,20 +98,16 @@
       display: block;
       pointer-events: none;
     }
+    .tile-fallback {
+      position: absolute; bottom: 1px; color: #142017; font: bold 12px/1 Arial, sans-serif;
+      pointer-events: none;
+    }
     .tile.face-down { background: #4a6fa5; }
     .small-tile { width: 24px; height: 33px; }
     .drawn-tile { margin-left: 10px; }
     .called-badge {
-      position: absolute;
-      top: 1px;
-      right: 1px;
-      font-size: 8px;
-      font-weight: bold;
-      color: #fff;
-      background: #cc0000;
-      border-radius: 2px;
-      padding: 0 2px;
-      line-height: 1.4;
+      position: absolute; top: 1px; right: 1px; padding: 0 2px; border-radius: 2px;
+      color: #fff; background: #cc0000; font-size: 8px; font-weight: bold; line-height: 1.4;
       pointer-events: none;
     }
     .tile.selected { outline: 3px solid #ffd700; outline-offset: -3px; }
@@ -153,28 +149,101 @@
     button.danger:hover:not(:disabled) { background: #aa3a3a; }
     button.highlight { background: #8a6a00; }
     #result-overlay {
-      position: fixed; inset: 0;
+      position: fixed; inset: 0; padding: 12px;
       background: rgba(0,0,0,0.75);
       display: flex; align-items: center; justify-content: center;
       z-index: 100;
     }
     #result-overlay.hidden { display: none; }
+    #result-overlay.is-settlement #result-title { display: none; }
     #result-box {
-      background: #1e1e1e;
-      border: 2px solid #4a9a4a;
-      border-radius: 12px;
-      padding: 24px;
-      max-width: 500px;
-      width: 90%;
-      max-height: 80vh;
-      overflow-y: auto;
+      display: flex; flex-direction: column;
+      color: #f1f7f2; background: #092519;
+      border: 2px solid #53785f;
+      border-radius: 10px;
+      padding: clamp(16px, 3vw, 32px);
+      max-width: 1100px;
+      width: min(82vw, 1100px);
+      max-height: calc(100dvh - 24px);
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      box-shadow: 0 24px 72px rgba(0,0,0,.55);
     }
-    #result-box h2 { color: #ffd700; margin-bottom: 12px; }
-    #result-body { overflow-wrap: anywhere; }
-    .payment-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
-    .payment-pos { color: #6f6; }
-    .payment-zero { color: #f0f0f0; }
-    .payment-neg { color: #f66; }
+    #result-box h2 { color: #f1f7f2; margin-bottom: 14px; }
+    #result-body { display: grid; flex: 1 1 auto; min-height: 0; gap: 12px; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+    .payment-row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 2px 0; }
+    .result-winner { display: grid; gap: 12px; padding: 0; }
+    .result-winner-head { color: #f1f7f2; font-size: 18px; font-weight: 700; }
+    .result-diagram { position: relative; width: min(100%, 560px); height: 250px; margin: 0 auto; }
+    .result-diagram svg { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .result-arrow { fill: none; stroke: #d3e4d7; stroke-width: 3; }
+    .result-seat { position: absolute; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; width: clamp(68px, 18vw, 90px); aspect-ratio: 1; padding: 5px; border: 2px solid #9bb7a2; border-radius: 50%; color: #f1f7f2; background: #123b29; text-align: center; transform: translate(-50%, -50%); }
+    .result-seat-label { color: #f1f7f2; font-size: clamp(13px, 1.8vw, 19px); font-weight: 700; }
+    .result-seat.is-winner { border-color: #e5c875; box-shadow: 0 0 0 3px rgba(229,200,117,.16); }
+    .result-seat.is-winner .result-seat-label { color: #ffe7a2; }
+    .result-seat-payment { color: #d7e5db; font-size: clamp(12px, 1.5vw, 15px); font-variant-numeric: tabular-nums; }
+    .result-seat-payment.is-positive { color: #a8e6b1; }
+    .result-seat-payment.is-negative { color: #ffaaa5; }
+    .result-seat-score { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); color: #d2e0d5; font-size: 12px; white-space: nowrap; }
+    .result-seat-opposite { top: 16%; left: 50%; }
+    .result-seat-previous { top: 50%; left: 16%; }
+    .result-seat-next { top: 50%; left: 84%; }
+    .result-seat-self { top: 72%; left: 50%; }
+    .result-divider { height: 1px; margin: 4px 0; background: rgba(199,220,204,.35); }
+    .result-total { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid rgba(199,220,204,.3); }
+    .result-total-label { color: #d2e0d5; font-size: 16px; }
+    .result-total strong { color: #fff; font-size: 24px; }
+    .result-tag { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 3px; color: #fff; font-size: 13px; font-weight: 800; white-space: nowrap; }
+    .result-tag-mangan { background: #c83d3d; }
+    .result-tag-cumulative { background: #7546a8; }
+    .result-tag-overtime { background: #657a8c; }
+    .result-tag-win-type { background: #35664b; border: 1px solid #9fc6a4; }
+    .result-tag-special-win { background: #735c1e; border: 1px solid #e5c875; }
+    .result-draw-penalty { color: #536258; font-size: 14px; font-weight: 700; }
+    .result-fan-row { display: flex; align-items: stretch; gap: 10px; flex-wrap: nowrap; }
+    .result-fan-row .result-tag { align-self: center; }
+    .result-fan-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; flex: 1 1 auto; min-width: 0; }
+    .result-fan-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; min-height: 62px; padding: 9px 12px; border: 1px solid rgba(199,220,204,.4); border-radius: 5px; color: #f1f7f2; background: rgba(255,255,255,.045); }
+    .result-fan-name { min-width: 0; text-align: center; overflow-wrap: anywhere; }
+    .result-fan-value { flex: 0 0 auto; padding: 4px 8px; border: 2px solid var(--fan-accent, #9bb7a2); border-radius: 8px; color: var(--fan-text, #fff); background: var(--fan-bg, #173b29); font-variant-numeric: tabular-nums; }
+    .result-hand { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 12px; color: #c6d8ca; font-size: 13px; line-height: 1.45; }
+    .result-hand-label { color: #d2e0d5; font-size: 14px; font-weight: 600; white-space: nowrap; }
+    .result-hand .result-hand-tiles { gap: 3px; }
+    .result-hand-tiles { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+    .result-hand-tiles > .tile { flex: 0 0 28px; width: 28px; height: 38px; }
+    .result-hand-tiles .call-group { gap: 0; padding: 1px; background: rgba(255,255,255,.05); }
+    .game-mode .result-hand-tiles .call-tiles > .tile { flex: 0 0 28px; width: 28px; height: 38px; }
+    .game-mode .result-hand-tiles .call-tiles > .tile.claimed-tile { flex-basis: 38px; width: 38px; height: 28px; }
+    .game-mode .result-hand-tiles .call-tiles > .tile.claimed-tile img { width: 28px; height: 38px; }
+    .result-hand-plus { padding: 0 2px; color: #e5c875; font-size: 20px; font-weight: 700; }
+    .result-exp-breakdown { display: grid; gap: 3px; padding: 9px 12px; border-left: 3px solid #81c98c; color: #e4efe6; background: rgba(255,255,255,.04); font-size: 14px; }
+    .result-exp-progress { display: grid; grid-template-columns: 70px minmax(0,1fr); align-items: center; gap: 14px; padding: 11px 12px; border: 1px solid rgba(199,220,204,.27); border-radius: 7px; background: rgba(255,255,255,.035); }
+    .result-exp-level { display: grid; justify-items: center; gap: 4px; }
+    .result-exp-level-badge { display: grid; place-items: center; width: 54px; height: 54px; border: 2px solid #c2dfc7; border-radius: 50%; color: #f3fff4; background: #1d5635; font-size: 18px; font-weight: 800; }
+    .result-exp-level-up { color: #ffe08a; font-size: 12px; font-weight: 800; }
+    .result-exp-progress-body { display: grid; gap: 8px; min-width: 0; }
+    .result-exp-track { position: relative; height: 15px; overflow: hidden; border: 1px solid rgba(199,220,204,.45); border-radius: 999px; background: #102d1f; }
+    .result-exp-existing, .result-exp-added { position: absolute; top: 0; bottom: 0; }
+    .result-exp-existing { left: 0; background: #369653; }
+    .result-exp-added { background: #a8e6b1; box-shadow: 0 0 8px rgba(168,230,177,.48); }
+    .result-exp-total { color: #f4fff5; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .result-exp-progress .result-exp-breakdown { gap: 2px; padding: 4px 0 0; border: 0; background: none; font-size: 12px; }
+    .result-payments { display: none; }
+    .payment-pos { color: #a8e6b1; }
+    .payment-zero { color: #d1ded4; }
+    .payment-neg { color: #ffaaa5; }
+    .result-actions { display: flex; justify-content: flex-end; gap: 12px; flex: 0 0 auto; margin-top: 18px; }
+    .result-actions button { min-width: 136px; min-height: 58px; padding: 8px 22px; border: 2px solid #9bb7a2; border-radius: 6px; color: #f1f7f2; background: #17432d; font-size: 22px; }
+    .result-actions button:hover:not(:disabled) { color: #fff; background: #286341; }
+    @media (max-width: 560px) {
+      #result-box { width: 92vw; }
+      .result-fan-row { flex-wrap: wrap; }
+      .result-fan-cards { grid-template-columns: 1fr; }
+      .result-exp-progress { grid-template-columns: 58px minmax(0,1fr); gap: 10px; padding: 9px; }
+      .result-exp-level-badge { width: 46px; height: 46px; }
+      .result-diagram { height: 220px; }
+      .result-actions button { min-width: 116px; }
+    }
     #wall-counter {
       font-size: 24px;
       font-weight: bold;
@@ -189,7 +258,9 @@
       padding: 2px;
       border-radius: 3px;
     }
-    .call-tiles { display: flex; gap: 1px; }
+    .call-tiles { display: flex; align-items: flex-end; gap: 1px; }
+    .call-tiles .tile.claimed-tile { flex: 0 0 52px; width: 52px; height: 38px; }
+    .call-tiles .tile.claimed-tile img { width: 38px; height: 52px; transform: rotate(90deg); }
     .call-group.open-call { border: 2px solid #4aa3ff; }
     .call-group.concealed-call { border: 2px solid #a45cff; }
     .call-source { font-size: 10px; color: #cfe8ff; line-height: 1; }
@@ -327,6 +398,7 @@
     .auth-subtitle { color: #9eb1a5; font-size: 14px; margin-bottom: 28px; }
     .auth-form { display: grid; gap: 14px; }
     .auth-field { display: grid; gap: 7px; }
+    .auth-field[hidden] { display: none; }
     .auth-field label { color: #d9e4db; font-size: 13px; }
     .auth-field input {
       width: 100%;
@@ -434,6 +506,8 @@
       box-shadow: 0 18px 54px rgba(0, 0, 0, .23);
       backdrop-filter: blur(16px);
     }
+    #account-email-dialog { margin: auto; width: min(420px, calc(100% - 32px)); }
+    #account-email-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
     .shell-panel h2 { margin-bottom: 6px; color: #fff8e6; font-size: 20px; }
     .panel-description { margin-bottom: 18px; color: #91a79a; font-size: 13px; line-height: 1.6; }
     .quick-match-panel {
@@ -488,6 +562,7 @@
     .profile-stat { padding: 12px; background: rgba(255, 255, 255, .045); border-radius: 10px; }
     .profile-stat span { display: block; color: #8fa597; font-size: 11px; }
     .profile-stat strong { display: block; margin-top: 5px; color: #fff8e6; font-size: 22px; }
+    .profile-stat-detail { display: block; margin-top: 3px; color: #91a79a; font-size: 11px; }
     #lobby-error, #room-error { margin-top: 12px; }
     .room-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, .7fr); gap: 18px; }
     .room-meta { display: inline-flex; padding: 6px 10px; color: #d7b96d; background: rgba(215, 185, 109, .09); border-radius: 7px; }
@@ -503,22 +578,237 @@
       border: 1px solid rgba(137, 174, 145, .2);
       border-radius: 12px;
     }
+    .room-table-panel .seat-card.is-empty { background: #e1e4e5; color: #41484a; }
+    .room-table-panel .seat-card.is-self { position: relative; padding-right: 50px; overflow-wrap: anywhere; }
+    .seat-self {
+      position: absolute; top: 7px; right: 7px; width: 38px; height: 38px;
+      display: grid; place-items: center; border-radius: 50%; background: #f0d98f;
+      color: #24200e; font-size: 13px; font-weight: 700;
+    }
+    #fans-decision { color: #ffdc78; font-weight: 700; }
     .room-table-panel .seat-card select { margin: 0; }
     .room-settings-panel { display: grid; align-content: start; gap: 14px; }
-    .overtime-indicator { max-width: 52vw; color: #f1d58a; font-size: 12px; font-weight: 700; text-align: center; }
-    .fan-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 14px; }
-    .fan-entry { display: grid; align-content: center; justify-items: center; gap: 8px; min-height: 120px; padding: 12px; border: 2px solid #526457; background: rgba(255,255,255,.04); text-align: center; }
-    .fan-entry.has-regular-wins { border-color: #d1aa47; }
-    .fan-entry.overtime-only { border-color: #bac5cf; }
-    .fan-count { font-size: 30px; font-weight: 700; }
-    .fan-count-breakdown { color: #b8c8bd; font-size: 12px; font-style: italic; }
-    dialog.profile-section { width: min(900px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 22px; color: #f0f0f0; background: #10251b; border: 1px solid #526457; border-radius: 10px; }
-    dialog.profile-section::backdrop { background: rgba(0,0,0,.68); }
+    .room-option { display: flex; align-items: center; gap: 9px; color: #e8f0ea; }
+    .room-option input { width: auto; margin: 0; }
     .room-actions { display: grid; gap: 9px; }
     .profile-section { margin-top: 18px; }
     .profile-section-header { display: flex; align-items: start; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
     .profile-section-header h2 { margin-bottom: 6px; }
-    .profile-section .profile-stats { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .profile-identity-header { position: relative; align-items: center; justify-content: center; padding: 0 52px; }
+    .profile-identity { min-width: 0; text-align: center; }
+    .profile-identity-header h2 { margin: 0 0 4px; color: #f5f1e4; font-size: clamp(28px, 4vw, 40px); line-height: 1.15; overflow-wrap: anywhere; }
+    .profile-identity-rating { margin: 0; color: #c9d7cc; font-size: 15px; }
+    .profile-identity-header .dialog-close { position: absolute; top: 0; right: 0; }
+    dialog.profile-section {
+      width: min(1000px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); margin: auto;
+      padding: 0; overflow: auto; color: #f0f0f0; background: rgba(8, 26, 19, .97);
+      border: 1px solid rgba(216, 199, 153, .3); border-radius: 16px; box-shadow: 0 24px 80px #0009;
+    }
+    dialog.profile-section::backdrop { background: rgba(0, 0, 0, .68); backdrop-filter: blur(3px); }
+    #fans-box { width: min(60vw, 1440px); }
+    .dialog-surface { padding: 22px; }
+    .dialog-close { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; font-size: 26px; line-height: 1; }
+    .profile-section .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .level-progress { margin: 18px 0; color: #e7f2e8; }
+    .level-progress progress { display: block; width: 100%; height: 15px; margin-top: 8px; accent-color: #8acb92; }
+    .profile-top-wins-section { margin: 18px 0 22px; }
+    .profile-top-wins-section h3 { margin: 0 0 8px; }
+    .profile-top-wins { display: grid; gap: 10px; }
+    .profile-top-win {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 16px;
+      padding: 12px 14px; background: rgba(255, 255, 255, .04);
+      border: 1px solid rgba(150, 178, 158, .25); border-radius: 10px;
+    }
+    .profile-top-win-main { display: grid; gap: 8px; min-width: 0; }
+    .profile-top-win-tiles { gap: 4px; }
+    .profile-top-win-tiles .call-group { gap: 0; padding: 1px; background: rgba(255,255,255,.05); }
+    .profile-top-win-tiles .call-tiles > .tile { flex: 0 0 28px; width: 28px; height: 38px; }
+    .profile-top-win-tiles .call-tiles > .tile.claimed-tile { flex-basis: 38px; width: 38px; height: 28px; }
+    .profile-top-win-tiles .call-tiles > .tile.claimed-tile img { width: 28px; height: 38px; }
+    .profile-top-win-fans { display: flex; flex-wrap: wrap; gap: 6px; }
+    .profile-top-win-fan {
+      display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
+      flex: 0 0 9.5rem; width: 9.5rem; box-sizing: border-box;
+      padding: 3px 5px 3px 8px;
+      color: #f2e7c3; background: rgba(215, 185, 109, .1);
+      border: 1px solid rgba(215, 185, 109, .45); border-radius: 999px;
+      font-size: 12px; font-weight: 700;
+    }
+    .profile-top-win-fan-name {
+      min-width: 0; flex: 1 1 auto; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .profile-top-win-fan-points {
+      flex: 0 0 3.8em; width: 3.8em; box-sizing: border-box;
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 2px 3px; text-align: center;
+      color: var(--fan-text, #fff); background: var(--fan-bg, #173b29);
+      border: 1px solid var(--fan-accent, #9bb7a2); border-radius: 7px;
+      font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    }
+    .profile-top-win-result {
+      display: flex; flex-direction: column; align-items: flex-end;
+      justify-content: space-between; gap: 10px; min-width: 90px;
+    }
+    .profile-top-win-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    .profile-top-win-tags .result-tag { padding: 3px 7px; font-size: 11px; }
+    .profile-top-win-score {
+      color: #ffe08a; font-size: 26px; font-weight: 800; line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+    .profile-samples { margin: 8px 0 22px; }
+    .profile-samples h3 { margin: 0 0 6px; }
+    .profile-samples > .panel-description { margin: 0 0 12px; }
+    .sample-game-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .sample-game-card { display: grid; gap: 5px; margin: 0; padding: 12px 14px; text-align: left; color: #e8f0ea; background: rgba(255, 255, 255, .045); border: 1px solid rgba(150, 178, 158, .25); border-radius: 10px; }
+    .sample-game-card:hover { border-color: rgba(215, 185, 109, .65); background: rgba(215, 185, 109, .08); }
+    .sample-game-card strong { color: #f5f1e4; }
+    .sample-game-card span { color: #a9bfad; font-size: 12px; line-height: 1.5; }
+    .fan-list { display: grid; gap: 12px; margin-top: 14px; }
+    .achievement-list { display: grid; gap: 10px; margin-top: 14px; }
+    .fan-catalog-filters { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 12px; margin-top: 12px; }
+    .fan-win-filter { display: flex; align-items: center; gap: 8px; color: #c9d7cc; font-size: 13px; }
+    .fan-win-filter select { width: auto; min-width: 148px; margin: 0; }
+    .fan-level-filter-wrap { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; color: #c9d7cc; font-size: 13px; }
+    .fan-level-filter { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+    .fan-level-filter button { min-height: 34px; padding: 5px 9px; font-size: 12px; }
+    .fan-level-filter button[aria-pressed="true"] { color: #142017; background: #b8d5bb; border-color: #b8d5bb; }
+    .fan-no-results { margin-top: 16px; color: #a9bfad; text-align: center; }
+    .fan-level-group { padding: 0; }
+    .fan-level-meter { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 10px 16px; overflow: hidden; border-radius: 8px; background: rgba(120, 170, 128, .12); }
+    .fan-level-meter .fan-level-fill { position: absolute; inset: 0 auto 0 0; background: rgba(132, 190, 141, .38); }
+    .fan-level-meter strong, .fan-level-meter span { position: relative; }
+    .fan-level-meter strong { text-align: left; }
+    .fan-level-entries { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+    .fan-level-count { font-variant-numeric: tabular-nums; }
+    .fan-level-player-stats { min-height: 34px; padding: 9px 4px 2px; color: #a9bfad; font-size: 12px; text-align: right; }
+    .fan-entry, .achievement-entry { position: relative; border: 1px solid rgba(150, 178, 158, .25); border-radius: 10px; background: rgba(255, 255, 255, .045); }
+    .achievement-entry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 13px; }
+    .fan-entry { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; aspect-ratio: 1.58; overflow: hidden; }
+    .fan-entry.has-regular-wins { border: 2px solid #d1aa47; }
+    .fan-entry.overtime-only { border: 2px solid #bac5cf; }
+    .fan-entry-header { position: relative; display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 8px 82px 8px 12px; border-bottom: 1px solid rgba(150, 178, 158, .25); }
+    .fan-name { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 16px; line-height: 1.25; text-align: center; }
+    .fan-score-tag { position: absolute; top: 7px; right: 8px; padding: 4px 7px; border: 1px solid var(--fan-accent); border-radius: 7px; background: var(--fan-bg); color: var(--fan-text); font-size: 13px; font-weight: 700; white-space: nowrap; }
+    .fan-info-button {
+      position: absolute; top: 7px; left: 8px; z-index: 2;
+      width: 24px; height: 24px; padding: 0; border: 2px solid #f7e6ab; border-radius: 6px;
+      color: #142017; background: #d7b96d; font-size: 14px; font-weight: 900; line-height: 1;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, .3);
+    }
+    .fan-info-button:hover:not(:disabled) { background: #f0d990; }
+    .shell-panel .fan-info-button {
+      box-sizing: border-box; width: 24px; height: 24px; min-width: 24px; min-height: 24px;
+      max-width: 24px; max-height: 24px; padding: 0; margin: 0; border-radius: 6px;
+      display: grid; place-items: center;
+    }
+    .fan-entry-header { padding-left: 38px; }
+    #fans-box.is-detail .fan-catalog-filters { display: none; }
+    #fans-box { overflow: hidden; }
+    #fans-box > .dialog-surface {
+      box-sizing: border-box; height: min(900px, calc(100dvh - 28px));
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .fan-catalog-toolbar { flex: 0 0 auto; }
+    .fan-search { display: flex; gap: 8px; margin: 0 0 12px; }
+    .fan-search input { flex: 1 1 auto; min-width: 0; margin: 0; }
+    .fan-search button { flex: 0 0 auto; margin: 0; }
+    #fans-content { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; align-content: start; padding-right: 8px; }
+    .fan-detail { display: grid; gap: 18px; color: #e8f0ea; }
+    .fan-detail-header { display: flex; align-items: flex-start; gap: 14px; }
+    .fan-detail-back { flex: 0 0 auto; min-width: 76px; }
+    .fan-detail-heading { min-width: 0; }
+    .fan-detail-heading h3 { margin: 0; color: #f5f1e4; font-size: clamp(22px, 2.4vw, 30px); line-height: 1.2; overflow-wrap: anywhere; }
+    .fan-detail-meta { margin: 4px 0 0; color: #c9d7cc; font-size: 14px; }
+    .fan-detail-section { display: grid; gap: 10px; }
+    .fan-detail-section h4 { margin: 0; color: #f5f1e4; font-size: 15px; letter-spacing: .02em; }
+    .fan-example-tiles {
+      display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px;
+      padding: 14px; border: 1px solid rgba(150, 178, 158, .25); border-radius: 10px;
+      background: rgba(255, 255, 255, .045);
+    }
+    .fan-example-tiles > .tile { flex: 0 0 30px; width: 30px; height: 42px; }
+    .fan-example-tiles .call-group { padding: 2px; gap: 0; background: rgba(9, 27, 21, .55); }
+    .fan-example-tiles .call-tiles { gap: 1px; }
+    .fan-example-tiles .call-tiles > .tile { flex: 0 0 30px; width: 30px; height: 42px; }
+    .fan-example-tiles .call-tiles > .tile.claimed-tile { flex-basis: 42px; width: 42px; height: 30px; }
+    .fan-example-tiles .call-tiles > .tile.claimed-tile img { width: 30px; height: 42px; }
+    .fan-example-plus { padding: 0 2px; color: #e5c875; font-size: 20px; font-weight: 800; }
+    .fan-example-tag { justify-self: start; display: inline-flex; padding: 3px 9px; border-radius: 999px; color: #241b06; background: #f0d98f; font-size: 12px; font-weight: 800; }
+    .fan-detail-description p { margin: 0; color: #d6e0d8; font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; }
+    .fan-entry-body { display: grid; align-content: center; justify-items: center; gap: 5px; padding: 6px; }
+    .fan-count { color: #f5f7f5; font-size: clamp(42px, 5vw, 64px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+    .fan-count.no-wins { color: #929f95; font-size: 36px; font-weight: 400; }
+    .fan-entry-body.no-wins .fan-count-label { color: #929f95; font-size: 13px; }
+    .fan-count-label { color: #d6e0d8; font-size: 15px; }
+    .fan-count-breakdown { color: #b8c8bd; font-size: 12px; font-style: italic; line-height: 1.2; }
+    .fan-entry-footer { display: flex; justify-content: flex-end; min-width: 0; padding: 0 11px 10px; }
+    .fan-entry { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: auto auto; aspect-ratio: auto; padding: 14px; gap: 12px 20px; }
+    .fan-entry .fan-entry-header { justify-content: flex-start; gap: 12px; min-height: 0; padding: 0; border: 0; }
+    .fan-entry .fan-name { display: block; overflow: visible; text-align: left; font-size: 20px; }
+    .fan-entry .fan-score-tag { position: static; flex-shrink: 0; }
+    .fan-entry .fan-entry-body { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; padding: 0; gap: 6px; }
+    .fan-entry .fan-count { font-size: 26px; }
+    .fan-entry .fan-count-label { font-size: 12px; }
+    .fan-entry .fan-entry-footer { align-items: center; padding: 0; }
+    .fan-inline-detail { grid-column: 1 / -1; display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid rgba(150,178,158,.25); }
+    .fan-inline-detail .fan-detail-section { gap: 6px; }
+    .fan-inline-detail .fan-example-tiles { padding: 8px; }
+    .fan-level-group { padding: 14px; border: 1px solid rgba(150,178,158,.3); border-radius: 12px; background: rgba(255,255,255,.025); }
+    .fan-level-group .fan-level-entries { gap: 0; }
+    .fan-level-group .fan-entry {
+      grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto;
+      padding: 18px 8px; border: 0; border-bottom: 1px solid rgba(150,178,158,.25);
+      border-radius: 0; background: transparent;
+    }
+    .fan-level-group .fan-entry:last-child { border-bottom: 0; }
+    .fan-level-group .fan-entry.has-regular-wins { border-left: 3px solid #d1aa47; }
+    .fan-level-group .fan-entry.overtime-only { border-left: 3px solid #bac5cf; }
+    .fan-level-group .fan-entry-header { grid-column: 1 / -1; position: static; min-height: 32px; padding-right: 150px; }
+    .fan-level-group .fan-score-tag { position: absolute; top: 18px; right: 8px; }
+    .fan-level-group .fan-entry-body { justify-content: flex-start; }
+    .fan-level-group .fan-entry-footer { grid-column: 2; }
+    .fan-inline-detail .fan-example-tiles { align-items: center; padding: 0; border: 0; background: transparent; }
+    .fan-inline-detail .fan-example-tiles .call-group { border: 0; padding: 0; background: transparent; box-shadow: none; }
+    .fan-inline-detail .fan-example-plus { display: inline-flex; align-items: center; align-self: center; height: 42px; line-height: 1; }
+    .fan-level-meter .fan-level-summary { position: relative; display: grid; justify-items: end; gap: 5px; min-width: 0; text-align: right; }
+    .fan-level-summary .fan-level-player-stats { min-height: 0; padding: 0; font-size: 11px; line-height: 1.4; }
+    .fan-level-group .fan-entry { grid-template-columns: minmax(0, 1fr) minmax(150px, 22%); grid-template-rows: auto auto; }
+    .fan-level-group .fan-entry-header {
+      grid-column: 1 / -1; grid-row: 1; padding-right: 150px; padding-bottom: 12px;
+      border-bottom: 1px solid rgba(150,178,158,.25);
+    }
+    .fan-level-group .fan-entry-body {
+      grid-column: 2; grid-row: 2; display: flex; flex-direction: column;
+      align-items: flex-end; justify-content: center; align-self: stretch; gap: 4px; text-align: right;
+    }
+    .fan-count-heading { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .fan-level-group .fan-inline-detail { grid-column: 1; grid-row: 2; min-width: 0; padding-top: 0; border-top: 0; }
+    .fan-level-group .fan-count-breakdown { font-size: 11px; font-style: normal; }
+    .fan-level-group .fan-entry-footer { display: block; text-align: right; }
+    .fan-level-group .fan-player-rate { font-size: 11px; }
+    .fan-inline-detail .fan-example-tag { flex: 0 0 auto; align-self: center; }
+    .fan-example-calls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: 10px; }
+    .fan-inline-detail .fan-example-tiles .call-group { padding: 2px; border-radius: 4px; }
+    .fan-inline-detail .fan-example-tiles .call-group.open-call { border: 2px solid #8dc7ff; }
+    .fan-inline-detail .fan-example-tiles .call-group.concealed-call { border: 2px solid #a45cff; }
+    @media (max-width: 700px) {
+      .fan-entry { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+      .fan-entry .fan-entry-header { flex-wrap: wrap; }
+      .fan-entry .fan-entry-footer { grid-column: 1 / -1; }
+    }
+    .fan-player-rate { color: #a9bfad; font-size: 12px; text-align: right; }
+    .achievement-entry p { flex: 1 0 100%; margin: 0; color: #a9bfad; }
+    .fan-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .fan-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px; border: 1px solid var(--fan-accent); background: var(--fan-bg); color: var(--fan-text); font-size: 12px; font-weight: 700; }
+    .fan-level-1 { --fan-accent: #a8deb2; --fan-bg: #ddf2df; --fan-text: #2c7a3f; }
+    .fan-level-2 { --fan-accent: #1d4d31; --fan-bg: #1d4d31; --fan-text: #93d6a5; }
+    .fan-level-3 { --fan-accent: #a6d6f7; --fan-bg: #dceffd; --fan-text: #286d9e; }
+    .fan-level-4 { --fan-accent: #ad7bdc; --fan-bg: #e9ddf6; --fan-text: #70409b; }
+    .fan-level-5 { --fan-accent: #f0a15b; --fan-bg: #fbe4cf; --fan-text: #a95212; }
+    .fan-level-6 { --fan-accent: #d65961; --fan-bg: #f8dada; --fan-text: #af313b; }
+    .fan-level-7 { --fan-accent: #234b91; --fan-bg: #173a72; --fan-text: #a9c9ff; }
+    .fan-level-8 { --fan-accent: #171717; --fan-bg: #171717; --fan-text: #e6c45a; }
     #profile-replays { display: grid; gap: 9px; margin-top: 12px; }
     .replay-item { padding: 12px 14px; background: rgba(255, 255, 255, .04); border-radius: 10px; }
     .replay-item summary { cursor: pointer; color: #e8f0ea; }
@@ -536,8 +826,8 @@
       .shell-screen { padding: 22px 12px 36px; }
       .lobby-layout, .room-layout { grid-template-columns: 1fr; }
       .room-settings-panel { order: -1; }
-        .overtime-indicator { max-width: 44vw; }
       .profile-section .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .sample-game-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 480px) {
       .shell-heading h1 { font-size: 28px; }
@@ -548,6 +838,14 @@
       .shell-user #lobby-user { flex: 1 0 100%; }
       .seat-grid { grid-template-columns: 1fr; }
       .profile-section .profile-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .profile-top-win { grid-template-columns: 1fr; }
+      .profile-top-win-result { align-items: flex-start; }
+    }
+    @media (max-width: 820px), (orientation: portrait) {
+      #fans-box { width: min(80vw, calc(100vw - 24px)); }
+      .fan-catalog-filters { grid-template-columns: 1fr; align-items: stretch; }
+      .fan-level-filter-wrap { flex-wrap: wrap; justify-content: flex-start; }
+      .fan-level-filter { justify-content: flex-start; }
     }
 
     /* Battle table redesign: calm green surface, clear turn hierarchy, larger hand. */
@@ -564,8 +862,34 @@
     .battle-brand { display: flex; align-items: center; min-width: 0; color: #f4efdf; }
     .battle-logo { display: block; width: 132px; height: 38px; object-fit: contain; object-position: left center; }
     .battle-meta, .battle-actions { display: flex; align-items: center; gap: 10px; }
+    .battle-actions { flex-wrap: wrap; justify-content: flex-end; }
+    /* Auto-action preferences: chunky raised (off) / sunken (on) switches at the top-right of our area. */
+    .battle-preferences { display: flex; align-items: center; gap: 8px; }
+    .preference-toggle {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 38px; padding: 6px 14px;
+      color: #e8f0e9; background: linear-gradient(#2a5743, #17352b);
+      border: 1px solid #5d8069; border-radius: 9px;
+      font-size: 18px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer;
+      box-shadow: 0 3px 0 #0a1d16, 0 5px 10px rgba(0, 0, 0, .3), inset 0 1px rgba(255, 255, 255, .14);
+      transition: transform .08s, box-shadow .08s, background .12s;
+    }
+    .preference-toggle::before {
+      content: ''; flex: 0 0 auto; width: 11px; height: 11px; border-radius: 50%;
+      background: #6d927d; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .45);
+    }
+    .preference-toggle:hover:not(:disabled) { background: linear-gradient(#347054, #1d4637); }
+    .preference-toggle[aria-pressed="true"] {
+      color: #241b06; background: linear-gradient(#e0c882, #c4a052); border-color: #f7e6ab;
+      transform: translateY(3px);
+      box-shadow: inset 0 4px 9px rgba(61, 42, 4, .5), inset 0 -1px rgba(255, 255, 255, .2);
+    }
+    .preference-toggle[aria-pressed="true"]::before { background: #3d2c06; box-shadow: 0 0 0 2px rgba(255, 240, 180, .45); }
+    .preference-toggle:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+    .action-options { grid-column: 3; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: end; gap: 6px; width: 100%; }
     .battle-tile-accent { display: block; width: 76px; height: 44px; object-fit: contain; }
     .battle-meta { color: #c8d8cc; font-size: 13px; }
+    .overtime-indicator { max-width: 52vw; color: #f1d58a; font-size: 12px; font-weight: 700; text-align: center; }
     .battle-meta span + span { padding-left: 10px; border-left: 1px solid #365b4b; }
     .connection-indicator { color: #97d3a0; font-size: 12px; }
     .board-action { min-height: 34px; padding: 6px 12px; color: #e8f0e9; background: #17352b; border: 1px solid #476b59; font-size: 12px; }
@@ -596,7 +920,9 @@
     .game-mode .call-group { padding: 3px; background: rgba(9, 27, 21, .55); border-color: rgba(194, 220, 199, .28); }
     .game-mode .call-group.open-call { border-width: 1px; }
     .game-mode .call-group.concealed-call { border-width: 1px; }
-    .game-mode .call-source { color: #bcd5c3; font-size: 10px; }
+    .game-mode .call-tiles > .tile { flex: 0 0 38px; width: 38px; height: 52px; }
+    .game-mode .call-tiles > .tile.claimed-tile { flex-basis: 52px; width: 52px; height: 38px; }
+    .game-mode .called-badge { display: none; }
     .opponent-top .opponent-hand-tiles { transform: rotate(180deg); }
     .opponent-side .opponent-hand { min-height: 188px; }
     .opponent-side .opponent-hand-tiles { transform: rotate(90deg); }
@@ -629,6 +955,7 @@
     .game-mode #hand-area .tile.drawn-tile { margin-left: 12px; }
     .game-mode #hand-area .tile.selected { transform: translateY(-6px); outline-color: #fff2ad; box-shadow: 0 8px 14px rgba(4, 18, 11, .3); }
     .game-mode #hand-area .tile.default-selected { transform: translateY(-3px); }
+    .game-mode #hand-area .tile.drawn-tile.default-selected { outline: 3px solid #ffd700; outline-offset: -3px; }
     #controls { grid-column: 1 / -1; min-height: 66px; margin-top: 3px; padding: 8px 4px 0; border-top: 1px solid rgba(184, 215, 195, .14); }
     .game-mode #controls button { min-height: 42px; border: 1px solid rgba(236, 221, 170, .28); border-radius: 8px; }
     .game-mode #controls button.highlight { color: #211d10; background: #d7b96d; }
@@ -654,6 +981,7 @@
     @media (max-width: 560px) {
       .battle-topbar { gap: 8px; }
       .battle-meta { display: grid; gap: 2px; font-size: 11px; }
+      .overtime-indicator { max-width: 44vw; }
       .battle-meta span + span { padding-left: 0; border-left: 0; }
       .connection-indicator { display: none; }
       .battle-tile-accent { display: none; }
@@ -680,7 +1008,7 @@
     }
 
     /* Render the game on one logical 4:3 scene, then scale the whole scene uniformly. */
-    body.game-mode { align-items: center; justify-content: flex-start; overflow-x: hidden; overflow-y: auto; background: #000; }
+    body.game-mode { align-items: center; justify-content: flex-start; overflow: hidden; background: #000; }
     #app.game-mode {
       position: absolute; top: 50vh; left: 50%; z-index: 0;
       width: 1440px; height: 1080px; max-width: none; min-height: 0;
@@ -688,6 +1016,7 @@
       aspect-ratio: auto; transform: translate(-50%, -50%) scale(var(--game-scale, 1));
       transform-origin: center center;
     }
+    #app.game-mode.has-meld-options { overflow: visible; }
     .game-mode > #status-bar { flex: 0 0 auto; }
     .game-mode > .board { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
     .game-mode .battle-topbar { flex: 0 0 auto; min-height: 72px; gap: 16px; }
@@ -703,6 +1032,7 @@
       flex: 1 1 auto; min-height: 0; padding: 16px 18px 14px; gap: 12px;
       grid-template-rows: minmax(118px, .8fr) minmax(180px, 1.15fr) minmax(204px, 1.3fr);
     }
+    .game-mode .table-surface.has-meld-options { overflow: visible; }
     .game-mode .center-area {
       grid-template-columns: minmax(170px, .85fr) minmax(200px, 1fr) minmax(170px, .85fr);
       align-items: center; gap: 14px;
@@ -739,7 +1069,7 @@
     }
     .game-mode .opponent-top { width: 52%; }
     .game-mode .center-area {
-      grid-template-columns: minmax(190px, .58fr) minmax(0, 1.8fr) minmax(190px, .58fr);
+      grid-template-columns: minmax(230px, .62fr) minmax(0, 1.55fr) minmax(230px, .62fr);
     }
     .game-mode .opponent-side { width: 100%; height: 100%; min-height: 0; }
     .game-mode .opponent-side .opponent-hand { min-height: 270px; flex: 1 1 auto; }
@@ -777,6 +1107,81 @@
     .game-mode .wait-info-close { min-width: 28px; min-height: 28px; padding: 0; color: #eaf1eb; background: transparent; border: 1px solid #476b59; border-radius: 6px; }
     .game-mode .wait-info-row { padding: 9px 0; border-top: 1px solid rgba(184,215,195,.16); font-size: 13px; line-height: 1.45; }
     .game-mode .wait-info-row:first-child { margin-top: 8px; }
+    .game-mode .tenpai-info-toggle {
+      min-height: 34px; padding: 6px 12px; color: #241b06; background: #f0d98f;
+      border: 1px solid #fff1b0; border-radius: 8px; font-size: 13px; font-weight: 800;
+      box-shadow: 0 2px 0 rgba(0,0,0,.3);
+    }
+    .game-mode .tenpai-info-toggle:hover:not(:disabled) { background: #fff1b0; }
+    .game-mode .tenpai-info-panel {
+      position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+      z-index: 7; width: min(94%, 520px); max-height: min(50vh, 420px); overflow: auto;
+      padding: 12px 14px; color: #eaf1eb; background: #102a22; border: 1px solid #d7b96d;
+      border-radius: 12px; box-shadow: 0 18px 42px rgba(0,0,0,.42);
+    }
+    .game-mode #player-area.tenpai-panel-open { z-index: 7; }
+    .game-mode .tenpai-info-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #fff1b0; font-size: 14px; font-weight: 800; }
+    .game-mode .tenpai-info-close { min-width: 28px; min-height: 28px; padding: 0; color: #eaf1eb; background: transparent; border: 1px solid #476b59; border-radius: 6px; }
+    .game-mode .tenpai-requirement { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 9px 10px; color: #eaf1eb; background: rgba(255,255,255,.05); border: 1px solid rgba(184,215,195,.16); border-radius: 8px; font-size: 13px; line-height: 1.5; }
+    .game-mode .tenpai-pass { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; padding: 2px 7px; color: #a9bfad; border: 1px solid rgba(184,215,195,.25); border-radius: 999px; font-size: 11px; font-style: normal; }
+    .game-mode .tenpai-pass.is-checked { color: #163016; background: #9be3a6; border-color: #c7f3ce; font-weight: 800; }
+    .game-mode .tenpai-declared { display: inline-flex; margin-left: 6px; padding: 2px 7px; color: #241b06; background: #f0d98f; border-radius: 999px; font-size: 11px; font-weight: 800; }
+    .game-mode .tenpai-wait { display: flex; align-items: flex-start; gap: 10px; margin-top: 8px; padding: 9px; border: 1px solid rgba(184,215,195,.16); border-radius: 8px; }
+    .game-mode .tenpai-wait > .tile { flex: 0 0 32px; width: 32px; height: 44px; }
+    .game-mode .tenpai-wait-info { display: grid; gap: 3px; min-width: 0; }
+    .game-mode .tenpai-remaining { color: #f0d98f; font-size: 13px; font-weight: 800; }
+    .game-mode .tenpai-score { font-size: 13px; font-style: normal; }
+    .game-mode .tenpai-score.is-ok { color: #9be3a6; }
+    .game-mode .tenpai-score.is-no { color: #8d9c92; font-style: italic; }
+    .game-mode .tenpai-wait.is-insufficient { border-color: rgba(141,156,146,.18); }
+    .game-mode .tenpai-wait.is-insufficient .tenpai-remaining { color: #8d9c92; }
+    .game-mode .tenpai-wait.is-valid { border-color: rgba(155,227,166,.32); }
+
+    /* Declare-wait selection: only valid discards stay in the hand, and a
+       confirmation card appears above the hand with Cancel / Continue. */
+    .game-mode #player-area.declare-wait-open { z-index: 6; }
+    .game-mode .declare-wait-panel {
+      position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%);
+      z-index: 7; display: flex; flex-direction: column; width: min(94%, 560px);
+      max-height: min(48vh, 420px); padding: 12px 14px; color: #eaf1eb;
+      background: #102a22; border: 1px solid #d7b96d; border-radius: 12px;
+      box-shadow: 0 18px 42px rgba(0,0,0,.5);
+    }
+    .game-mode .declare-wait-panel[hidden] { display: none; }
+    .game-mode .declare-wait-title { flex: 0 0 auto; color: #fff1b0; font-size: 14px; font-weight: 800; }
+    .game-mode #declare-wait-body { min-height: 0; overflow: auto; }
+    .game-mode .declare-wait-lead { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: #d7e7dc; font-size: 13px; }
+    .game-mode .declare-wait-actions {
+      flex: 0 0 auto; display: flex; justify-content: flex-end; gap: 8px;
+      margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(184,215,195,.18);
+    }
+    .game-mode .declare-wait-actions .control-action { min-width: 96px; min-height: 34px; }
+    .game-mode .declare-wait-actions .declare-wait-continue {
+      color: #241b06; background: #f0d98f; border-color: #fff1b0; font-weight: 800;
+    }
+    .game-mode .declare-wait-hint { color: #f0d98f; font-size: 13px; font-weight: 700; padding: 6px 10px; }
+    .game-mode #hand-area .tile.declare-wait-candidate { box-shadow: 0 0 0 2px rgba(240,217,143,.45); }
+    .game-mode #hand-area .tile.declare-wait-candidate:hover { box-shadow: 0 0 0 3px rgba(240,217,143,.75); }
+    .game-mode #hand-area .tile.declare-wait-candidate.selected {
+      box-shadow: 0 0 0 3px #f0d98f, 0 10px 20px rgba(0,0,0,.42); transform: translateY(-4px);
+    }
+    .game-mode #hand-area .tile.declare-wait-disabled {
+      filter: grayscale(1); opacity: .38; cursor: not-allowed; box-shadow: none;
+    }
+    .game-mode #hand-area .tile.declare-wait-disabled:hover { box-shadow: none; }
+    #hand-area .hand-tiles {
+      position: relative; display: flex; align-items: flex-end; gap: 3px; width: max-content;
+    }
+    #hand-area .hand-tiles.is-declared-wait {
+      padding: 5px 7px; border: 2px solid #6bdd7d; border-radius: 9px;
+      box-shadow: 0 0 0 3px rgba(107,221,125,.18), 0 0 18px rgba(107,221,125,.22);
+    }
+    #hand-area .hand-tiles.is-declared-wait::after {
+      content: '✓'; position: absolute; top: -11px; right: -11px;
+      display: grid; place-items: center; width: 22px; height: 22px;
+      color: #0c2c15; background: #8ceb9a; border: 2px solid #d3f8d8; border-radius: 50%;
+      font-size: 14px; font-weight: 900; line-height: 1; box-shadow: 0 2px 8px rgba(0,0,0,.36);
+    }
     .game-mode .wait-status-badge {
       position: absolute; top: 10px; right: 12px; display: inline-flex; align-items: center; justify-content: center;
       padding: 5px 10px; color: #241b06; background: #f0d98f; border: 2px solid #fff1b0; border-radius: 999px;
@@ -825,7 +1230,7 @@
 
     /* Melds sit immediately to the right of our concealed hand. */
     .game-mode #player-area {
-      grid-template-columns: minmax(0, 1fr) fit-content(360px);
+      grid-template-columns: minmax(0, 1fr) fit-content(680px);
       grid-template-rows: auto 42px 82px minmax(58px, auto);
       column-gap: 14px;
       align-items: stretch;
@@ -867,8 +1272,9 @@
       background: #17352b; border-color: #476b59;
       box-shadow: 0 2px 0 rgba(0,0,0,.32);
     }
-    .game-mode #controls .pass-toggle { grid-column: 1; grid-row: 1; }
-    .game-mode #controls .wait-toggle { grid-column: 1; grid-row: 2; }
+    .game-mode #controls .action-options { grid-column: 3; align-self: end; }
+    .game-mode #controls .action-options .pass-toggle,
+    .game-mode #controls .action-options .wait-toggle { grid-column: auto; min-height: 50px; font-size: 16px; }
     .game-mode #controls .control-toggle.is-pressed,
     .game-mode #controls .control-toggle[aria-pressed="true"] {
       color: #241b06; background: #d7b96d; border-color: #fff1b0;
@@ -878,9 +1284,6 @@
     .game-mode #controls .control-toggle.is-pressed:disabled,
     .game-mode #controls .control-toggle[aria-pressed="true"]:disabled {
       color: #241b06; background: #d7b96d; border-color: #fff1b0; opacity: 1;
-    }
-    .game-mode #controls .control-footer {
-      grid-column: 1 / -1; width: 100%; margin-top: 4px;
     }
     .game-mode .player-info {
       position: relative; width: 100%; min-width: 0; padding: 6px 76px 7px 9px;
@@ -900,8 +1303,8 @@
       gap: 5px; width: min(58%, 700px); transform: translateY(-50%);
     }
     .game-mode #action-menu button {
-      min-height: 34px; padding: 4px 12px; border: 1px solid rgba(236, 221, 170, .28);
-      border-radius: 7px; color: #e8eee7; background: #17372d; font-size: 12px; white-space: nowrap;
+      box-sizing: border-box; width: 92px; min-height: 44px; padding: 6px 7px; border: 1px solid rgba(236, 221, 170, .28);
+      border-radius: 7px; color: #e8eee7; background: #17372d; font-size: 13px; white-space: nowrap;
     }
     .game-mode #action-menu button.highlight { color: #211d10; background: #d7b96d; }
     .game-mode #action-menu button.highlight:hover:not(:disabled) { background: #f0d990; }
@@ -910,6 +1313,18 @@
     .game-mode #action-menu .tile-choice { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 3px 7px; }
     .game-mode #action-menu .choice-tiles { display: flex; align-items: center; gap: 1px; }
     .game-mode #action-menu .choice-tiles .small-tile { width: 18px; height: 25px; }
+    .game-mode .table-center #action-menu.meld-option-list {
+      top: auto; right: auto; bottom: 128px; left: 50%; z-index: 10;
+      display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;
+      box-sizing: border-box; gap: 7px; width: min(560px, 92%); transform: translateX(-50%);
+    }
+    .game-mode .table-center #action-menu.meld-option-list .tile-choice {
+      display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+      width: 100%; min-height: 64px; padding: 8px 14px; font-size: 16px; text-align: left;
+    }
+    .game-mode .table-center #action-menu.meld-option-list .choice-tiles { gap: 2px; }
+    .game-mode .table-center #action-menu.meld-option-list .choice-tiles .small-tile { width: 32px; height: 45px; }
+    .game-mode .table-center #action-menu.meld-option-list .menu-cancel { width: auto; min-width: 100px; justify-self: end; }
 
     .game-mode .table-center { position: relative; width: 100%; height: 100%; min-height: 250px; }
     .game-mode .table-center .river-area {
@@ -932,6 +1347,34 @@
     .game-mode .table-center #river-2 .river-tiles { transform: rotate(180deg); }
     .game-mode .table-center #river-3 .river-tiles { transform: rotate(90deg); }
     .game-mode .table-center #river-1 .river-tiles { transform: rotate(-90deg); }
+    /* A river longer than three rows must stay readable: grow the area away
+       from the table centre (our river downward, opposite river upward) and
+       let the extra row overflow instead of adding a scrollbar.  While the
+       river is raised, it draws above our section just enough to show the
+       overflow; the claim/tsumo menu temporarily takes precedence. */
+    .game-mode .table-center.is-raised { z-index: 2; }
+    .game-mode .table-center #river-0.is-long {
+      bottom: -38px; height: 158px; align-items: flex-start;
+    }
+    .game-mode .table-center #river-2.is-long {
+      top: -38px; height: 158px; align-items: flex-end;
+    }
+    /* Side rivers rotate 4 tiles per column; a 6th row needs a wider area. */
+    .game-mode .table-center #river-3.is-long,
+    .game-mode .table-center #river-1.is-long { width: 270px; }
+    /* The discard that announced a wait: yellow ring/dot; if it was called,
+       the empty river slot keeps a yellow line (horizontal locally, so the
+       rotated side rivers get the vertical line requested). */
+    .tile.declared-wait-tile { box-shadow: 0 0 0 2px #ffd84a, 0 0 0 5px rgba(255,216,74,.22); }
+    .tile.declared-wait-tile::after {
+      content: ''; position: absolute; top: 2px; right: 2px; width: 9px; height: 9px;
+      border-radius: 50%; background: #ffd84a; box-shadow: 0 0 7px rgba(255,216,74,.95);
+    }
+    .river-slot.declared-wait-slot { position: relative; visibility: visible; }
+    .river-slot.declared-wait-slot::after {
+      content: ''; position: absolute; top: 50%; left: 1px; right: 1px; height: 2px;
+      background: #ffd84a; box-shadow: 0 0 6px rgba(255,216,74,.75); transform: translateY(-50%);
+    }
     .game-mode .table-center .table-status {
       position: absolute; top: 50%; left: 50%; width: min(38%, 160px); min-height: 0;
       padding: 4px; transform: translate(-50%, -50%);
@@ -947,8 +1390,17 @@
       position: relative; grid-column: 1; grid-row: 2; min-width: 0; min-height: 105px;
       background: rgba(15, 48, 54, .32); border: 1px solid rgba(91, 152, 157, .18); border-radius: 8px;
     }
-    .game-mode #player-area #hand-area { min-height: 103px; padding: 18px 82px 28px; }
-    .game-mode #player-area > .calls-area { grid-column: 2; grid-row: 2; }
+    .game-mode #player-area #hand-area { min-height: 103px; padding: 34px 82px 28px; }
+    .game-mode #tenpai-hand-toggle {
+      position: absolute; left: 50%; top: 4px; transform: translateX(-50%); z-index: 4;
+      padding: 5px 13px; color: #241b06; background: #f0d98f; border: 1px solid #fff1b0;
+      border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.2;
+      white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,.3);
+    }
+    .game-mode #tenpai-hand-toggle:hover:not(:disabled) { background: #fff1b0; }
+    .game-mode #tenpai-hand-toggle[hidden] { display: none; }
+    .game-mode #player-area > .calls-area { grid-column: 2; grid-row: 2; flex-wrap: nowrap; }
+    .game-mode #player-area > .calls-area > .call-group { flex: 0 0 auto; }
     .game-mode #player-area > #controls { grid-row: 3; }
     .game-mode .hand-deadline {
       position: absolute; top: 4px; right: 9px; z-index: 2; color: #ffe36f;
@@ -960,6 +1412,7 @@
     }
     .game-mode #time-cards img { width: 37px; height: 40px; object-fit: contain; }
     @media (max-width: 900px) {
+      .game-mode .center-area { grid-template-columns: minmax(190px, .62fr) minmax(0, 1.55fr) minmax(190px, .62fr); }
       .game-mode .table-center #river-2 .river-tiles,
       .game-mode .table-center #river-0 .river-tiles { grid-template-columns: repeat(7, 21px); gap: 2px; }
       .game-mode .table-center #river-3 .river-tiles,
@@ -967,12 +1420,125 @@
       .game-mode #player-area #hand-area { padding-right: 35px; padding-left: 72px; }
     }
     @media (prefers-reduced-motion: reduce) { .game-mode .wait-status-badge { animation: none; } }
+
+    /* --- Battle table refinements -----------------------------------------
+       1. Previous/next seats span the top two rows so their display reaches
+          the top edge of the table.
+       2. Our exposed melds keep their natural width (never scroll sideways);
+          the concealed-hand column gives up the space instead.
+       3. Chi/pon/kong/win choices are taller and rise slightly above our
+          section, matching the annotated green box. */
+    .game-mode .table-surface {
+      grid-template-columns: minmax(230px, .62fr) minmax(0, 1.55fr) minmax(230px, .62fr);
+      grid-template-rows: minmax(112px, .72fr) minmax(250px, 1.05fr) minmax(224px, .85fr);
+    }
+    .game-mode .opponent-top { grid-column: 1 / -1; grid-row: 1; width: 52%; justify-self: center; }
+    .game-mode .opponent-side {
+      grid-row: 1 / 3; width: 100%; height: 100%; min-height: 0;
+      justify-content: flex-start;
+    }
+    .game-mode .opponent-left { grid-column: 1; }
+    .game-mode .opponent-right { grid-column: 3; }
+    .game-mode .opponent-side .opponent-hand { min-height: 0; flex: 1 1 auto; }
+    .game-mode .opponent-side .calls-area { margin-top: 6px; flex: 0 0 auto; }
+    /* Side melds stay rotated toward their owner.  Their visual footprint is
+       one tile tall and several tiles wide, so reserve grid cells of the
+       swapped size; the flexible hand above gives up the height instead. */
+    .game-mode .opponent-side .calls-area {
+      width: 100%; min-height: 0; max-height: none;
+      display: grid; grid-template-columns: 44px;
+      grid-auto-rows: 98px; justify-content: center; align-content: start;
+      gap: 4px; overflow: visible;
+    }
+    .game-mode .opponent-side .calls-area:empty { display: none; }
+    .game-mode .opponent-left .calls-area { justify-content: flex-start; }
+    .game-mode .opponent-right .calls-area { justify-content: flex-end; }
+    .game-mode .opponent-side .calls-area.has-quad { grid-auto-rows: 125px; }
+    .game-mode .opponent-side .calls-area .call-group { justify-self: center; align-self: center; }
+    .game-mode .opponent-side .calls-area .call-tiles > .tile {
+      flex: 0 0 26px; width: 26px; height: 36px;
+    }
+    .game-mode .opponent-side .calls-area .call-tiles > .tile.claimed-tile {
+      flex-basis: 36px; width: 36px; height: 26px;
+    }
+    .game-mode .opponent-side .calls-area .call-tiles > .tile.claimed-tile img {
+      width: 26px; height: 36px;
+    }
+    /* Melds sit on each opponent's right: left seat below the hand, right seat
+       above it, and the opposite seat to the left of its hand. */
+    .game-mode .opponent-right .player-info { order: 1; }
+    .game-mode .opponent-right .calls-area { order: 2; }
+    .game-mode .opponent-right .opponent-hand { order: 3; }
+    .game-mode .opponent-top {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-rows: auto auto; align-items: center;
+      column-gap: 10px; row-gap: 4px;
+    }
+    .game-mode .opponent-top .player-info { grid-column: 1 / -1; grid-row: 1; width: 100%; }
+    .game-mode .opponent-top .calls-area {
+      grid-column: 1; grid-row: 2; width: 100%; margin-top: 0; justify-content: flex-start;
+    }
+    .game-mode .opponent-top .opponent-hand { grid-column: 2; grid-row: 2; justify-self: end; }
+    .game-mode .opponent-top:not(.has-calls) .calls-area { display: none; }
+    .game-mode .opponent-top:not(.has-calls) .opponent-hand {
+      grid-column: 1 / -1; justify-self: center;
+    }
+    .game-mode .player-section.has-declared-wait {
+      border-color: #ffd84a;
+      box-shadow: 0 0 0 2px #ffd84a, 0 0 16px rgba(255, 216, 74, .2);
+    }
+    .game-mode .table-center { grid-column: 2; grid-row: 2; width: 100%; height: 100%; min-height: 0; }
+    .game-mode #player-area { grid-column: 1 / -1; grid-row: 3; }
+
+    .game-mode #player-area {
+      grid-template-columns: minmax(0, 1fr) max-content;
+      grid-template-rows: auto minmax(105px, auto) minmax(58px, auto);
+    }
+    .game-mode #player-area > .calls-area {
+      width: max-content; max-width: none; height: auto; max-height: none;
+      overflow: visible; justify-content: flex-start;
+    }
+    .game-mode #player-area > .calls-area:empty { display: none; }
+    .game-mode #player-area .player-info > #battle-preferences {
+      position: absolute; top: 4px; right: 6px; z-index: 3;
+    }
+    .game-mode #player-area > .player-info > #action-menu { top: -30px; right: 264px; transform: none; }
+    .game-mode #player-area > .player-info > #action-menu button {
+      min-height: 68px; padding: 8px 12px; font-size: 15px;
+    }
+    .game-mode #player-area > .player-info > #action-menu {
+      top: 50%; left: 23%; right: 23%; width: auto; transform: translateY(-50%);
+      z-index: 12; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px;
+      overflow: visible;
+    }
+    .game-mode #player-area > .player-info > #action-menu button {
+      flex: 0 0 auto; width: auto; min-width: 82px; min-height: 62px;
+      margin: 0; padding: 4px 7px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 2px; font-size: 12px;
+    }
+    .game-mode #action-menu .action-countdown { display: block; font-size: 12px; line-height: 1.2; }
+    .game-mode #action-menu .choice-tiles { pointer-events: none; }
+    .game-mode #action-menu .action-choices { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; }
+    .game-mode #player-area > .player-info > #action-menu .action-choices button {
+      min-width: 112px; min-height: 80px; height: 80px; padding: 6px 10px; font-size: 16px;
+      color: #effff2; background: #29623e; border-color: #71ac7e;
+    }
+    .game-mode #player-area > .player-info > #action-menu .action-choices button:hover:not(:disabled) { background: #367b50; }
+    .game-mode #player-area > .player-info > #action-menu .action-choices .win-choice {
+      width: 88px; min-width: 88px; height: 60px; min-height: 60px; padding: 4px 6px;
+      color: #f3f9ff; background: #245d99; border-color: #8dc7ff; font-size: 22px;
+    }
+    .game-mode #player-area > .player-info > #action-menu .action-choices .win-choice:hover:not(:disabled) { background: #3277b9; }
+    .game-mode #action-menu .action-win-score { font-size: 18px; font-variant-numeric: tabular-nums; }
+    .game-mode #action-menu .choice-tiles .small-tile { width: 22px; height: 31px; }
+    .game-mode #player-area > .player-info > #action-menu .menu-cancel { align-self: center; margin: 0; min-width: 112px; height: 80px; min-height: 80px; font-size: 16px; }
+
     #fairness-footer { width: 100%; max-width: 1200px; padding: 24px 18px; color: #d9e4db; background: #0b1915; }
     #fairness-footer code, #fairness-footer pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
     #fairness-footer nav { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
     #fairness-footer a { display: inline-block; padding: 8px 16px; border-radius: 6px; color: #fff; background: #2a6a2a; text-decoration: none; }
     #fairness-footer a:focus-visible { outline: 3px solid #ffd700; outline-offset: 2px; }
-    body.game-mode #fairness-footer { margin-top: 100vh; }
+    body.game-mode #fairness-footer { display: none; }
   </style>
 </head>
 <body>
@@ -991,6 +1557,7 @@
         <div class="shell-user">
           <span id="lobby-user"></span>
           <button id="profile-btn" class="ghost-action" aria-controls="profile-box" aria-expanded="false" data-i18n="common.profile">個人資料</button>
+          <button id="achievements-btn" class="ghost-action" aria-controls="achievements-box" aria-expanded="false" data-i18n="common.achievements">成就</button>
           <button id="fans-btn" class="ghost-action" aria-controls="fans-box" aria-expanded="false" data-i18n="common.fans">番種表</button>
           <button id="logout-btn" class="danger-action" data-i18n="common.logout">登出</button>
         </div>
@@ -1020,11 +1587,16 @@
               <label for="auth-password" data-i18n="auth.password.label">密碼</label>
               <input id="auth-password" required minlength="8" type="password" autocomplete="current-password" data-i18n-placeholder="auth.password.placeholder" placeholder="至少 8 個字元" />
             </div>
+            <div id="auth-email-field" class="auth-field" hidden>
+              <label for="auth-email">郵箱（選填）</label>
+              <input id="auth-email" type="email" maxlength="254" autocomplete="email" disabled />
+            </div>
             <div class="auth-actions">
               <button class="primary" type="submit" id="auth-submit" data-i18n="auth.login.submit">登入</button>
               <button class="secondary" type="button" id="auth-switch" data-i18n="auth.login.switch">建立新帳號</button>
             </div>
           </form>
+          <button id="forgot-password" data-i18n="email.recover" type="button" class="secondary">找回密碼</button>
           <div id="auth-error" role="alert" aria-live="polite"></div>
           <p class="auth-help" data-i18n="auth.help">帳號僅能使用英文字母、數字、底線與連字號。</p>
         </div>
@@ -1053,7 +1625,10 @@
           <article class="shell-panel practice-panel">
             <h2 data-i18n="lobby.practice.title">練習模式</h2>
             <p class="panel-description" data-i18n="lobby.practice.description">和三位自動摸打的機器人對戰，不計入正式戰績。</p>
-            <div class="form-field"><label for="practice-overtime" data-i18n="lobby.overtimeLabel">對局規則</label><select id="practice-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select></div>
+            <div class="form-field">
+              <label for="practice-overtime" data-i18n="lobby.overtimeLabel">對局規則</label>
+              <select id="practice-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select>
+            </div>
             <button id="practice-btn" class="ghost-action" data-i18n="lobby.practice.start">開始練習</button>
           </article>
           <article class="shell-panel room-list-panel">
@@ -1087,21 +1662,73 @@
           </article>
         </aside>
       </div>
-      <section id="profile-box" class="shell-panel profile-section" style="display:none" aria-live="polite">
-        <div class="profile-section-header">
-          <div>
-            <h2 data-i18n="profile.dialogTitle">個人資料</h2>
-            <p class="panel-description" data-i18n="profile.sectionDescription">完整戰績與最近對局紀錄。</p>
-          </div>
-          <button id="profile-collapse-btn" class="ghost-action" data-i18n="profile.hide">收起個人資料</button>
-        </div>
-        <div id="profile-content"></div>
-      </section>
       <div id="lobby-error" role="alert" aria-live="polite"></div>
     </section>
-    <dialog id="fans-box" class="shell-panel profile-section" aria-labelledby="fans-dialog-title">
-      <div class="profile-section-header"><h2 id="fans-dialog-title" data-i18n="fans.title">番種表</h2><button id="fans-close" class="ghost-action" data-i18n="common.close">關閉</button></div>
-      <div id="fans-content" class="fan-list"></div>
+    <dialog id="account-email-dialog" class="shell-panel" aria-labelledby="account-email-title">
+      <h2 id="account-email-title"></h2>
+      <form id="account-email-form" class="auth-form">
+        <div id="recovery-username-field" class="auth-field">
+          <label for="recovery-username" data-i18n="auth.username.label">用戶名</label>
+          <input id="recovery-username" autocomplete="username" minlength="3" maxlength="24" />
+        </div>
+        <div class="auth-field">
+          <label for="account-email-address" data-i18n="email.address">郵箱</label>
+          <input id="account-email-address" type="email" maxlength="254" autocomplete="email" required />
+        </div>
+        <button type="button" class="secondary" id="account-email-send" data-i18n="email.send">發送驗證碼</button>
+        <div class="auth-field">
+          <label for="account-email-code" data-i18n="email.code">8 位驗證碼</label>
+          <input id="account-email-code" maxlength="40" autocomplete="one-time-code" required />
+        </div>
+        <p id="account-email-status" role="status" aria-live="polite"></p>
+        <div class="auth-actions">
+          <button id="account-email-submit" type="submit" class="primary">確認</button>
+          <button id="account-email-close" data-i18n="common.close" type="button" class="secondary">關閉</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="profile-box" class="shell-panel profile-section" aria-labelledby="profile-dialog-title" aria-live="polite">
+      <div class="dialog-surface">
+        <div class="profile-section-header profile-identity-header">
+          <div class="profile-identity">
+            <h2 id="profile-dialog-title" data-i18n="profile.dialogTitle">個人資料</h2>
+            <p id="profile-dialog-rating" class="profile-identity-rating">Rating</p>
+          </div>
+          <button id="profile-collapse-btn" class="ghost-action dialog-close" data-i18n-aria-label="common.close" aria-label="關閉">×</button>
+        </div>
+        <div id="profile-content"></div>
+      </div>
+    </dialog>
+    <dialog id="achievements-box" class="shell-panel profile-section" aria-labelledby="achievements-dialog-title" aria-live="polite">
+      <div class="dialog-surface">
+        <div class="profile-section-header"><h2 id="achievements-dialog-title" data-i18n="achievements.title">成就</h2><button id="achievements-close" class="ghost-action dialog-close" data-i18n-aria-label="common.close" aria-label="關閉">×</button></div>
+        <div id="achievements-content" class="achievement-list"></div>
+      </div>
+    </dialog>
+    <dialog id="fans-box" class="shell-panel profile-section" aria-labelledby="fans-dialog-title" aria-live="polite">
+      <div class="dialog-surface">
+        <div class="fan-catalog-toolbar">
+        <div class="profile-section-header"><h2 id="fans-dialog-title" data-i18n="fans.title">番種表</h2><span id="fans-decision" role="status" hidden data-i18n="fans.decision"></span><button id="fans-close" class="ghost-action dialog-close" data-i18n-aria-label="common.close" aria-label="關閉">×</button></div>
+        <form id="fans-search-form" class="fan-search" role="search">
+          <input id="fans-search" type="search" data-i18n-placeholder="fans.searchPlaceholder" data-i18n-aria-label="fans.searchPlaceholder" placeholder="搜尋番種名稱（繁中／簡中／English）" aria-label="搜尋番種名稱（繁中／簡中／English）" />
+          <button type="submit" class="ghost-action" data-i18n="fans.search">搜尋</button>
+        </form>
+        <div class="fan-catalog-filters">
+          <label class="fan-win-filter" for="fans-win-filter"><span data-i18n="fans.winFilter">和出记录</span>
+            <select id="fans-win-filter">
+              <option value="all" data-i18n="fans.filterAll">全部</option>
+              <option value="won" data-i18n="fans.filterWon">仅自己已和出</option>
+              <option value="unwon" data-i18n="fans.filterUnwon">仅自己未和出</option>
+            </select>
+          </label>
+          <div class="fan-level-filter-wrap">
+            <span data-i18n="fans.levelFilterTitle">按级别</span>
+            <div id="fans-level-filter" class="fan-level-filter" role="group" data-i18n-aria-label="fans.levelFilter" aria-label="按级别筛选"></div>
+          </div>
+        </div>
+        </div>
+        <div id="fans-content" class="fan-list"></div>
+      </div>
     </dialog>
     <section id="room-screen" class="screen shell-screen" style="display:none">
       <div class="shell-heading">
@@ -1123,9 +1750,12 @@
           <div class="form-field">
             <label for="config-length" data-i18n="lobby.lengthLabel">牌局長度</label>
             <select id="config-length"><option value="1" data-i18n="common.oneHand">1 局</option><option value="4" data-i18n="common.oneRound">1 圈（4 局）</option><option value="8" data-i18n="common.twoRounds">2 圈（8 局）</option></select>
-            </div>
-            <div class="form-field"><label for="config-overtime" data-i18n="lobby.overtimeLabel">對局規則</label><select id="config-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select>
           </div>
+          <div class="form-field">
+            <label for="config-overtime" data-i18n="lobby.overtimeLabel">對局規則</label>
+            <select id="config-overtime"><option value="true" data-i18n="lobby.overtime.standard">標準（符合條件時加時）</option><option value="false" data-i18n="lobby.overtime.quick">極速（和牌後直接結算）</option></select>
+          </div>
+          <label class="room-option"><input id="config-no-elimination" type="checkbox" /><span data-i18n="room.noElimination">低於 0 點也無出局</span></label>
           <div class="room-actions">
             <button id="start-room-btn" class="primary-action" data-i18n="common.start">開始</button>
             <button id="save-config-btn" class="secondary-action" data-i18n="common.save">儲存設定</button>
@@ -1144,8 +1774,10 @@
           <span id="overtime-indicator" class="overtime-indicator" hidden></span>
         </div>
         <div class="battle-actions">
+          <button id="tenpai-info-toggle" class="board-action tenpai-info-toggle" data-i18n="board.tenpaiInfoToggle" aria-controls="tenpai-info-panel" aria-expanded="false" hidden>已聽牌</button>
           <button id="wait-info-toggle" class="board-action wait-info-toggle" data-i18n-aria-label="board.waitInfoToggle" aria-controls="wait-info-panel" aria-expanded="false" hidden>?</button>
           <span id="connection-indicator" class="connection-indicator" data-i18n="board.playerConnected">已連線</span>
+          <button id="battle-fans" class="board-action" data-i18n="common.fans" aria-controls="fans-box" aria-haspopup="dialog">番種表</button>
           <button id="log-toggle" class="board-action" data-i18n="board.log.toggle" aria-controls="log-container" aria-expanded="false">紀錄</button>
         </div>
         <div id="wait-info-panel" class="wait-info-panel" hidden>
@@ -1159,43 +1791,58 @@
       <div class="table-surface">
         <!-- Four-way table; labels and seats are filled from the authoritative snapshot. -->
         <div id="opp-top" class="player-section opponent-row opponent-top">
-          <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>報聽</span></div>
+          <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>已報聽</span></div>
           <div class="opponent-hand" id="hand-2" data-i18n-aria-label="board.tile.opponentHand" aria-label="對手手牌"></div>
           <div class="calls-area" id="calls-2"></div>
         </div>
-        <div class="center-area">
-          <div id="opp-left" class="player-section opponent-side opponent-left">
-            <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>報聽</span></div>
-            <div class="opponent-hand" id="hand-3" data-i18n-aria-label="board.tile.opponentHand" aria-label="對手手牌"></div>
-            <div class="calls-area" id="calls-3"></div>
+        <div id="opp-left" class="player-section opponent-side opponent-left">
+          <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>已報聽</span></div>
+          <div class="opponent-hand" id="hand-3" data-i18n-aria-label="board.tile.opponentHand" aria-label="對手手牌"></div>
+          <div class="calls-area" id="calls-3"></div>
+        </div>
+        <div class="table-center" id="table-center">
+          <div class="river-area" id="river-2"></div>
+          <div class="river-area" id="river-3"></div>
+          <div class="table-status">
+            <div class="turn-orbit" aria-hidden="true"><span></span></div>
+            <div id="current-seat-label" class="current-turn" aria-live="polite"></div>
+            <div id="latest-discard" class="latest-discard" data-i18n-aria-label="board.tile.latestDiscard" aria-label="最新棄牌"></div>
           </div>
-          <div class="table-center">
-            <div class="river-area" id="river-2"></div>
-            <div class="river-area" id="river-3"></div>
-            <div class="table-status">
-              <div class="turn-orbit" aria-hidden="true"><span></span></div>
-              <div id="current-seat-label" class="current-turn" aria-live="polite"></div>
-              <div id="latest-discard" class="latest-discard" data-i18n-aria-label="board.tile.latestDiscard" aria-label="最新棄牌"></div>
-            </div>
-            <div class="river-area" id="river-1"></div>
-            <div class="river-area" id="river-0"></div>
-          </div>
-          <div id="opp-right" class="player-section opponent-side opponent-right">
-            <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>報聽</span></div>
-            <div class="opponent-hand" id="hand-1" data-i18n-aria-label="board.tile.opponentHand" aria-label="對手手牌"></div>
-            <div class="calls-area" id="calls-1"></div>
-          </div>
+          <div class="river-area" id="river-1"></div>
+          <div class="river-area" id="river-0"></div>
+        </div>
+        <div id="opp-right" class="player-section opponent-side opponent-right">
+          <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div><span class="wait-status-badge" data-i18n="board.waitBadge" hidden>已報聽</span></div>
+          <div class="opponent-hand" id="hand-1" data-i18n-aria-label="board.tile.opponentHand" aria-label="對手手牌"></div>
+          <div class="calls-area" id="calls-1"></div>
         </div>
         <div class="player-section" id="player-area">
           <div class="player-info"><strong class="player-name"></strong><div class="player-details"></div>
             <div id="action-menu" aria-live="polite" hidden></div>
-            <span class="declare-wait-badge" id="declare-wait-badge" data-i18n="board.waitBadge" style="display:none">報聽</span>
+            <div id="battle-preferences" class="battle-preferences" role="group" data-i18n-aria-label="controls.preferences" aria-label="操作偏好"></div>
+            <span class="declare-wait-badge" id="declare-wait-badge" data-i18n="board.waitBadge" style="display:none">已報聽</span>
           </div>
           <div class="calls-area" id="calls-0"></div>
           <div id="hand-zone">
             <span id="hand-deadline" class="hand-deadline" aria-live="off"></span>
+            <button id="tenpai-hand-toggle" class="tenpai-hand-toggle" type="button" data-i18n="board.tenpaiHandToggle" aria-controls="tenpai-info-panel" aria-expanded="false" hidden>聽牌資訊</button>
+            <div id="tenpai-info-panel" class="tenpai-info-panel" hidden>
+              <div class="tenpai-info-header">
+                <span data-i18n="board.tenpaiInfoTitle">聽牌資訊</span>
+                <button id="tenpai-info-close" class="tenpai-info-close" data-i18n="common.close">關閉</button>
+              </div>
+              <div id="tenpai-info-body"></div>
+            </div>
             <div id="hand-area"></div>
             <div id="time-cards" class="time-cards" aria-label="剩餘加時卡"></div>
+          </div>
+          <div id="declare-wait-panel" class="declare-wait-panel" hidden>
+            <div class="declare-wait-title" data-i18n="controls.declareWaitTitle">宣告聽牌</div>
+            <div id="declare-wait-body"></div>
+            <div class="declare-wait-actions">
+              <button id="declare-wait-cancel" type="button" class="control-action" data-i18n="controls.cancel">取消</button>
+              <button id="declare-wait-continue" type="button" class="control-action declare-wait-continue" data-i18n="controls.declareContinue">繼續</button>
+            </div>
           </div>
           <div id="controls"></div>
         </div>
@@ -1213,6 +1860,7 @@
     <p data-i18n="fairness.currentHash">目前伺服器密鑰 SHA-256</p>
     <code id="fairness-key-hash" aria-live="polite">…</code>
     <nav aria-label="Fairness">
+      <a href="/board-editor.html" target="_blank" rel="noopener noreferrer">盤面編輯器</a>
       <a href="/fairness.html?view=history" target="_blank" rel="noopener noreferrer" data-i18n="fairness.history">密鑰更換紀錄</a>
       <a id="fairness-verify-link" href="/fairness.html?view=verify" target="_blank" rel="noopener noreferrer" data-i18n="fairness.verify">驗證對局</a>
     </nav>
@@ -1222,7 +1870,10 @@
     <div id="result-box">
       <h2 id="result-title" data-i18n="result.handSettlement">結算</h2>
       <div id="result-body"></div>
-      <button id="btn-new-game" data-i18n="result.newGame" style="margin-top:16px">新局</button>
+      <div class="result-actions">
+        <button id="btn-result-exit" class="danger" data-i18n="result.exit" hidden>退出</button>
+        <button id="btn-new-game" data-i18n="result.continue">繼續</button>
+      </div>
     </div>
   </div>
   <script type="module" src="/src/main.ts"></script>

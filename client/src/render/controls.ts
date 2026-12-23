@@ -1,7 +1,7 @@
-import { store } from '../state/store'
+import { store, updateStore } from '../state/store'
 import { send } from '../net/ws'
 import { sortTiles } from '../tiles'
-import { makeTile } from './board'
+import { makeTile, renderBoard } from './board'
 import type { ClaimType } from '../protocol/messages'
 import { t } from '../i18n'
 
@@ -13,14 +13,106 @@ let _selectedTile: string | null = null
 let _selectionExplicit = false
 let _handEventsBound = false
 let _waitAutoDiscardTimer: number | null = null
+let _autoWinTimer: number | null = null
+let _autoWinTimerKey = ''
 let _passMode = false
-let _waitMode = false
-let _actionMenuSubmode: { context: string; mode: 'straight' | 'quad' } | null = null
+let dismissedActionTurn: number | null = null
+let _skipOpenCalls = false
+let _autoWin = true
+let _onActionPreferenceChange: () => void = () => {}
+
+export function initActionPreferences(onChange: () => void): void {
+  _onActionPreferenceChange = onChange
+}
+
+export function resetActionPreferences(): void {
+  _skipOpenCalls = false
+  _autoWin = true
+  clearAutoWinTimer()
+  syncActionPreferences()
+}
+
+function clearAutoWinTimer(): void {
+  if (_autoWinTimer !== null) window.clearTimeout(_autoWinTimer)
+  _autoWinTimer = null
+  _autoWinTimerKey = ''
+}
+
+function scheduleAutoWin(key: string, action: () => void): void {
+  if (_autoWinTimer !== null) {
+    if (_autoWinTimerKey === key) return
+    clearAutoWinTimer()
+  }
+  _autoWinTimerKey = key
+  _autoWinTimer = window.setTimeout(() => {
+    _autoWinTimer = null
+    _autoWinTimerKey = ''
+    if (!_autoWin) return
+    action()
+  }, 2500)
+}
+
+export function applyAutomaticActions(): boolean {
+  const claimWinReady = _autoWin && store.claimOptions.includes('win')
+  const tsumoReady = _autoWin && store.myTurnOptions.includes('tsumo') && store.currentSeat === store.mySeat
+  if (!claimWinReady && !tsumoReady) clearAutoWinTimer()
+
+  if (store.claimOptions.length > 0) {
+    if (store.claimOptions.every((option) => option === 'skip')) {
+      clearAutoWinTimer()
+      sendClaim('skip')
+      return true
+    }
+    if (claimWinReady) {
+      const windowId = store.claimWindowId
+      scheduleAutoWin(`claim:${windowId}`, () => {
+        if (!_autoWin || !store.claimOptions.includes('win') || store.claimWindowId !== windowId) return
+        sendClaim('win')
+      })
+      return true
+    }
+    const hasOpenCall = store.claimOptions.some((option) =>
+      option === 'straight_call' || option === 'triplet_call' || option === 'direct_quad_call')
+    if (_skipOpenCalls && hasOpenCall && !store.claimOptions.includes('win')) {
+      clearAutoWinTimer()
+      sendClaim('skip')
+      return true
+    }
+  }
+
+  if (tsumoReady) {
+    const turnId = store.turnId
+    scheduleAutoWin(`tsumo:${turnId}`, () => {
+      if (!_autoWin || store.currentSeat !== store.mySeat || store.turnId !== turnId
+          || !store.myTurnOptions.includes('tsumo')) return
+      sendTsumo()
+    })
+    return true
+  }
+  return false
+}
 
 export function resetTurnToggles(): void {
   _passMode = false
-  _waitMode = false
-  _actionMenuSubmode = null
+  dismissedActionTurn = null
+  if (store.declareWaitMode || store.declareWaitSelection) {
+    updateStore({ declareWaitMode: false, declareWaitSelection: null })
+  }
+}
+
+function enterDeclareWaitMode(): void {
+  if (store.hasDeclaredWait || !store.myTurnOptions.includes('declare_wait') || !store.waitOptions.length) return
+  clearSelection()
+  updateStore({ declareWaitMode: true, declareWaitSelection: null })
+  renderBoard()
+  renderControls()
+}
+
+function exitDeclareWaitMode(): void {
+  clearSelection()
+  updateStore({ declareWaitMode: false, declareWaitSelection: null })
+  renderBoard()
+  renderControls()
 }
 
 function clearWaitAutoDiscardTimer(): void {
@@ -39,7 +131,8 @@ function canAddStraightTripletCall(): boolean {
 }
 
 function discard(tile: string, faceDown = false): void {
-  const declaringWait = _waitMode && !store.hasDeclaredWait && store.myTurnOptions.includes('declare_wait')
+  if (_autoWinTimer !== null) return
+  const declaringWait = store.declareWaitMode && !store.hasDeclaredWait && store.myTurnOptions.includes('declare_wait')
   if (declaringWait) {
     send({ type: 'self_action', action: 'declare_wait', tile, turn_id: store.turnId ?? undefined })
   } else {
@@ -48,7 +141,6 @@ function discard(tile: string, faceDown = false): void {
   clearSelection()
   store.myTurnOptions = []
   _passMode = false
-  if (!declaringWait && !store.hasDeclaredWait) _waitMode = false
 }
 
 function clearSelection(): void {
@@ -92,121 +184,76 @@ function getStraightCallOptions(hand: string[], claimTile: string): string[][] {
 function renderActionMenu(): void {
   const menu = el('action-menu')
   menu.replaceChildren()
-
-  if (store.claimOptions.length > 0) {
-    const context = `claim:${store.claimWindowId ?? ''}`
-    if (_actionMenuSubmode?.context !== context) _actionMenuSubmode = null
-    menu.hidden = false
-    const available = {
-      straight_call: Boolean(store.claimTile && store.claimOptions.includes('straight_call')
-        && canAddStraightTripletCall() && getStraightCallOptions(store.hand, store.claimTile).length),
-      triplet_call: store.claimOptions.includes('triplet_call') && canAddStraightTripletCall(),
-      direct_quad_call: store.claimOptions.includes('direct_quad_call'),
-      win: store.claimOptions.includes('win'),
-    }
-
-    if (_actionMenuSubmode?.mode === 'straight') {
-      const options = store.claimTile ? getStraightCallOptions(store.hand, store.claimTile) : []
-      options.forEach((tiles, index) => {
-        const handTiles = tiles.filter(tile => tile !== store.claimTile)
-        const btn = makeActionChoiceButton(t('controls.optionNumber', { action: t('controls.eat'), number: index + 1 }), tiles, () => {
-          sendClaim('straight_call', handTiles)
-        })
-        menu.appendChild(btn)
-      })
-      const canReturn = available.triplet_call || available.direct_quad_call || available.win
-      menu.appendChild(makeActionMenuButton(t('controls.cancel'), store.claimOptions.includes('skip'), () => {
-        if (canReturn) {
-          _actionMenuSubmode = null
-          renderControls()
-        } else {
-          sendClaim('skip')
-        }
-      }, 'menu-cancel'))
-      return
-    }
-
-    const actions: Array<{ key: 'straight_call' | 'triplet_call' | 'direct_quad_call' | 'win'; label: string; active: boolean }> = [
-      { key: 'straight_call', label: t('controls.eat'), active: available.straight_call },
-      { key: 'triplet_call', label: t('controls.pong'), active: available.triplet_call },
-      { key: 'direct_quad_call', label: t('controls.exposedKong'), active: available.direct_quad_call },
-      { key: 'win', label: t('controls.win'), active: available.win },
-    ]
-    for (const action of actions) {
-      menu.appendChild(makeActionMenuButton(action.label, action.active, () => {
-        if (action.key === 'straight_call') {
-          const options = store.claimTile ? getStraightCallOptions(store.hand, store.claimTile) : []
-          if (options.length === 1) sendClaim('straight_call', options[0].filter(tile => tile !== store.claimTile))
-          else if (options.length > 1) {
-            _actionMenuSubmode = { context, mode: 'straight' }
-            renderControls()
-          }
-        } else {
-          sendClaim(action.key)
-        }
-      }))
-    }
-    menu.appendChild(makeActionMenuButton(t('controls.cancel'), store.claimOptions.includes('skip'), () => sendClaim('skip'), 'menu-cancel'))
-    return
+  const parent = document.querySelector('#player-area > .player-info')
+  if (parent && menu.parentElement !== parent) parent.appendChild(menu)
+  menu.classList.remove('meld-option-list')
+  el('app').classList.remove('has-meld-options')
+  document.querySelector('.table-surface')?.classList.remove('has-meld-options')
+  const pending = _autoWinTimer !== null
+  const add = (label: string, tiles: string[], action: () => void, enabled = !pending) => {
+    const button = makeActionChoiceButton(label, tiles, action)
+    button.disabled = !enabled
+    button.classList.toggle('highlight', enabled)
+    menu.appendChild(button)
   }
-
-  if (store.myTurnOptions.length > 0 && store.currentSeat === store.mySeat) {
-    const context = `turn:${store.turnId ?? ''}`
-    if (_actionMenuSubmode?.context !== context) _actionMenuSubmode = null
-    const quads = [
-      ...(store.myTurnOptions.includes('concealed_quad_declare')
-        ? store.concealedQuadTiles.map(tile => ({ action: 'concealed_quad_declare' as const, tile, label: t('controls.concealedKong') })) : []),
-      ...(store.myTurnOptions.includes('upgraded_quad_declare')
-        ? store.upgradedQuadTiles.map(tile => ({ action: 'upgraded_quad_declare' as const, tile, label: t('controls.addedKong') })) : []),
-    ]
-    if (quads.length) {
-      menu.hidden = false
-      if (_actionMenuSubmode?.mode === 'quad') {
-        quads.forEach((choice, index) => {
-          menu.appendChild(makeActionChoiceButton(t('controls.optionNumber', { action: choice.label, number: index + 1 }), Array(4).fill(choice.tile), () => sendQuad(choice.action, choice.tile)))
-        })
-        menu.appendChild(makeActionMenuButton(t('controls.cancel'), false, () => {}, 'menu-cancel'))
-      } else {
-        const kongLabel = quads.every(choice => choice.action === 'concealed_quad_declare')
-          ? t('controls.concealedKong')
-          : quads.every(choice => choice.action === 'upgraded_quad_declare')
-            ? t('controls.addedKong')
-            : t('controls.actionKong')
-        const labels = [t('controls.eat'), t('controls.pong'), kongLabel, t('controls.win'), t('controls.cancel')]
-        labels.forEach((label, index) => {
-          const isQuad = index === 2
-          menu.appendChild(makeActionMenuButton(label, isQuad, () => {
-            if (!isQuad) return
-            if (quads.length === 1) sendQuad(quads[0].action, quads[0].tile)
-            else {
-              _actionMenuSubmode = { context, mode: 'quad' }
-              renderControls()
-            }
-          }, index === 4 ? 'menu-cancel' : ''))
-        })
+  if (store.claimOptions.length) {
+    if (!pending && !_skipOpenCalls && store.claimTile) {
+      const tile = store.claimTile
+      if (store.claimOptions.includes('straight_call') && canAddStraightTripletCall()) {
+        for (const tiles of getStraightCallOptions(store.hand, tile)) add(t('controls.eat'), tiles, () => sendClaim('straight_call', tiles.filter(item => item !== tile)))
       }
-      return
+      if (store.claimOptions.includes('triplet_call') && canAddStraightTripletCall()) add(t('controls.pong'), Array(3).fill(tile), () => sendClaim('triplet_call'))
+      if (store.claimOptions.includes('direct_quad_call')) add(t('controls.exposedKong'), Array(4).fill(tile), () => sendClaim('direct_quad_call'))
     }
-
-    if (store.myTurnOptions.includes('tsumo')) {
-      menu.hidden = false
-      const labels = [t('controls.eat'), t('controls.pong'), t('controls.actionKong'), t('controls.win'), t('controls.cancel')]
-      labels.forEach((label, index) => {
-        const isWin = index === 3
-        menu.appendChild(makeActionMenuButton(label, isWin, () => {
-          if (!isWin) return
-          send({ type: 'self_action', action: 'tsumo', turn_id: store.turnId ?? undefined })
-          store.myTurnOptions = []
-          renderControls()
-        }, index === 4 ? 'menu-cancel' : ''))
-      })
-      return
+    if (store.claimOptions.includes('win')) addWinChoice(() => sendClaim('win'))
+    menu.appendChild(makeActionMenuButton(t('controls.cancel'), !pending && store.claimOptions.includes('skip'), () => sendClaim('skip'), 'menu-cancel'))
+  } else if (store.currentSeat === store.mySeat && dismissedActionTurn !== store.turnId) {
+    if (!pending) {
+      if (store.myTurnOptions.includes('concealed_quad_declare')) {
+        for (const tile of store.concealedQuadTiles) add(t('controls.concealedKong'), Array(4).fill(tile), () => sendQuad('concealed_quad_declare', tile))
+      }
+      if (!_skipOpenCalls && store.myTurnOptions.includes('upgraded_quad_declare')) {
+        for (const tile of store.upgradedQuadTiles) add(t('controls.addedKong'), Array(4).fill(tile), () => sendQuad('upgraded_quad_declare', tile))
+      }
     }
+    if (store.myTurnOptions.includes('tsumo')) addWinChoice(sendTsumo)
+    if (menu.childElementCount) menu.appendChild(makeActionMenuButton(t('controls.cancel'), !pending, () => {
+      dismissedActionTurn = store.turnId
+      renderControls()
+    }, 'menu-cancel'))
   }
-
-  _actionMenuSubmode = null
-  menu.hidden = true
+  menu.hidden = !menu.childElementCount
+  if (!menu.hidden) {
+    const choices = document.createElement('div')
+    choices.className = 'action-choices'
+    for (const button of Array.from(menu.children)) {
+      if (!button.classList.contains('menu-cancel')) choices.appendChild(button)
+    }
+    menu.insertBefore(choices, menu.firstElementChild)
+  }
+  for (const button of menu.querySelectorAll('.menu-cancel')) {
+    const countdown = document.createElement('small')
+    countdown.className = 'action-countdown'
+    button.insertBefore(countdown, button.firstElementChild)
+  }
+  updateActionCountdowns()
 }
+
+function addWinChoice(onClick: () => void): void {
+  const button = makeActionMenuButton(t('controls.winShort'), true, onClick, 'win-choice')
+  const score = document.createElement('strong')
+  score.className = 'action-win-score'
+  score.textContent = store.winScore === null ? '—' : store.winScore.toLocaleString()
+  button.insertBefore(score, button.firstElementChild)
+  el('action-menu').appendChild(button)
+}
+
+function updateActionCountdowns(): void {
+  const deadline = store.claimOptions.length ? store.claimDeadlineAt : store.turnDeadlineAt
+  const seconds = deadline === null ? '—' : String(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)))
+  document.querySelectorAll('#action-menu .action-countdown').forEach(node => { node.textContent = seconds + ' s' })
+}
+window.setInterval(updateActionCountdowns, 200)
 
 function makeActionMenuButton(label: string, active: boolean, onClick: () => void, extraClass = ''): HTMLButtonElement {
   const btn = makeBtn(label, onClick, 'action-menu-button')
@@ -226,8 +273,16 @@ function makeActionChoiceButton(label: string, tiles: string[], onClick: () => v
 }
 
 function sendClaim(action: ClaimType, tiles?: string[]): void {
+  if (action === 'win') clearAutoWinTimer()
   send({ type: 'claim', claim: action, tiles, window_id: store.claimWindowId ?? undefined })
   clearClaim(action !== 'skip')
+  renderControls()
+}
+
+function sendTsumo(): void {
+  clearAutoWinTimer()
+  send({ type: 'self_action', action: 'tsumo', turn_id: store.turnId ?? undefined })
+  store.myTurnOptions = []
   renderControls()
 }
 
@@ -237,19 +292,26 @@ function sendQuad(action: 'concealed_quad_declare' | 'upgraded_quad_declare', ti
   store.myTurnOptions = []
   store.concealedQuadTiles = []
   store.upgradedQuadTiles = []
-  _actionMenuSubmode = null
+  dismissedActionTurn = null
   renderControls()
 }
 
 export function renderControls(): void {
   renderActionMenu()
+  const hasDecision = store.claimOptions.length > 0 ||
+    (store.currentSeat === store.mySeat && store.myTurnOptions.length > 0)
+  el('fans-decision').hidden = store.phase !== 'playing' || !hasDecision
+  renderActionPreferences()
   const ctrl = el('controls')
   ctrl.innerHTML = ''
   ctrl.classList.toggle('has-claim-options', store.claimOptions.length > 0)
   clearWaitAutoDiscardTimer()
-  const footer = makeShortcutFooter()
-  footer.classList.add('control-footer')
+  const actionOptions = document.createElement('div')
+  actionOptions.className = 'action-options'
   if (!store.myTurnOptions.length || store.currentSeat !== store.mySeat) clearSelection()
+  if (store.declareWaitMode && (!store.myTurnOptions.includes('declare_wait') || store.hasDeclaredWait)) {
+    updateStore({ declareWaitMode: false, declareWaitSelection: null })
+  }
 
   // --- Claim window ---
   if (store.claimOptions.length > 0) {
@@ -265,7 +327,18 @@ export function renderControls(): void {
       ctrl.appendChild(info)
     }
 
-    ctrl.appendChild(footer)
+    syncRiverLayering()
+    return
+  }
+
+  // --- Declare-wait tile selection ---
+  if (store.declareWaitMode && store.myTurnOptions.includes('declare_wait')) {
+    makeHandClickable()
+    const hint = document.createElement('div')
+    hint.className = 'declare-wait-hint'
+    hint.textContent = t('controls.declareWaitHint')
+    ctrl.append(hint, makeBtn(t('controls.cancel'), () => exitDeclareWaitMode(), 'control-action', 'declare-wait-exit'))
+    syncRiverLayering()
     return
   }
 
@@ -285,7 +358,7 @@ export function renderControls(): void {
       })
       passBtn.classList.add('pass-toggle')
       passBtn.disabled = !canAddPass()
-      ctrl.appendChild(passBtn)
+      actionOptions.appendChild(passBtn)
     }
 
     if (store.myTurnOptions.includes('redraw')) {
@@ -296,19 +369,35 @@ export function renderControls(): void {
     }
 
     if (store.hasDeclaredWait || store.myTurnOptions.includes('declare_wait')) {
-      const waitBtn = makeToggleBtn(t('controls.declareWait'), store.hasDeclaredWait || _waitMode, (active) => {
-        if (!store.hasDeclaredWait) {
-          _waitMode = active
-          renderControls()
-        }
+      const waitBtn = makeToggleBtn(t('controls.declareWait'), store.declareWaitMode, (active) => {
+        if (store.hasDeclaredWait) return
+        if (active) enterDeclareWaitMode()
+        else exitDeclareWaitMode()
       })
       waitBtn.classList.add('wait-toggle')
-      waitBtn.disabled = store.hasDeclaredWait
-      ctrl.appendChild(waitBtn)
+      waitBtn.disabled = store.hasDeclaredWait || !store.waitOptions.length
+      actionOptions.appendChild(waitBtn)
     }
     scheduleWaitAutoDiscard()
   }
-  ctrl.appendChild(footer)
+  ctrl.appendChild(actionOptions)
+  if (_autoWinTimer !== null) {
+    ctrl.querySelectorAll('button').forEach((button) => {
+      (button as HTMLButtonElement).disabled = true
+    })
+  }
+  syncRiverLayering()
+}
+
+// The 4th discard row is allowed to spill over our section.  While a claim or
+// tsumo menu is open inside the player info it must stay above that overflow.
+function syncRiverLayering(): void {
+  const menu = document.getElementById('action-menu')
+  const tableCenter = document.getElementById('table-center')
+  if (!tableCenter) return
+  const menuInInfo = Boolean(menu && !menu.hidden && menu.parentElement?.classList.contains('player-info'))
+  const hasLongRiver = Boolean(tableCenter.querySelector('.river-area.is-long'))
+  tableCenter.classList.toggle('is-raised', !menuInInfo && hasLongRiver)
 }
 
 function scheduleWaitAutoDiscard(): void {
@@ -333,7 +422,7 @@ function clearClaim(keepTile = false): void {
   store.claimOptions = []
   store.claimFromSeat = null
   if (!keepTile) store.claimTile = null
-  _actionMenuSubmode = null
+  dismissedActionTurn = null
 }
 
 function makeBtn(label: string, onClick: () => void, ...classes: string[]): HTMLButtonElement {
@@ -351,21 +440,51 @@ function makeToggleBtn(label: string, pressed: boolean, onToggle: (active: boole
   return btn
 }
 
-function makeShortcutFooter(): HTMLElement {
-  const wrap = document.createElement('label')
-  wrap.title = t('controls.shortcut.title')
-  wrap.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;opacity:.9;margin-top:4px'
+const actionPreferences = [
+  { key: 'controls.skipOpenCalls' as const, get: () => _skipOpenCalls, set: (value: boolean) => { _skipOpenCalls = value } },
+  { key: 'controls.autoWin' as const, get: () => _autoWin, set: (value: boolean) => { _autoWin = value } },
+]
 
-  const input = document.createElement('input')
-  input.type = 'checkbox'
-  input.checked = store.quickDiscardEnabled
-  input.addEventListener('change', () => { store.quickDiscardEnabled = input.checked })
+// Raised/sunken switches live at the top-right of our section; they are built
+// once and only their label/state is refreshed on every render.
+function renderActionPreferences(): void {
+  const host = document.getElementById('battle-preferences')
+  if (!host) return
+  if (host.dataset.built !== 'true') {
+    host.replaceChildren()
+    for (const preference of actionPreferences) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'preference-toggle'
+      const label = document.createElement('span')
+      label.className = 'preference-label'
+      button.appendChild(label)
+      button.addEventListener('click', () => {
+        const pressed = button.getAttribute('aria-pressed') !== 'true'
+        preference.set(pressed)
+        syncActionPreferences()
+        _onActionPreferenceChange()
+      })
+      host.appendChild(button)
+    }
+    host.dataset.built = 'true'
+  }
+  syncActionPreferences()
+}
 
-  const text = document.createElement('span')
-  text.textContent = t('controls.shortcut.text')
-
-  wrap.append(input, text)
-  return wrap
+function syncActionPreferences(): void {
+  const host = document.getElementById('battle-preferences')
+  if (!host) return
+  const buttons = host.querySelectorAll<HTMLButtonElement>('.preference-toggle')
+  actionPreferences.forEach((preference, index) => {
+    const button = buttons[index]
+    if (!button) return
+    const pressed = preference.get()
+    button.setAttribute('aria-pressed', String(pressed))
+    button.classList.toggle('is-pressed', pressed)
+    const label = button.querySelector('.preference-label')
+    if (label) label.textContent = t(preference.key)
+  })
 }
 
 function makeHandClickable(): void {
@@ -375,6 +494,12 @@ function makeHandClickable(): void {
       const tile = handTileFromEvent(handEl, event)
       if (!tile || !store.myTurnOptions.length || store.currentSeat !== store.mySeat) return
       const tileStr = tile.dataset.tile ?? ''
+      if (store.declareWaitMode) {
+        if (!store.waitOptions.some((option) => option.discard === tileStr)) return
+        updateStore({ declareWaitSelection: tileStr })
+        renderBoard()
+        return
+      }
       if (_selectionExplicit && tile.classList.contains('selected')) {
         clearSelection()
       } else {
@@ -384,6 +509,7 @@ function makeHandClickable(): void {
       syncHandSelection(handEl, tile)
     })
     handEl.addEventListener('dblclick', (event) => {
+      if (store.declareWaitMode) return
       const tile = handTileFromEvent(handEl, event)
       if (tile && store.myTurnOptions.includes('discard')) discard(tile.dataset.tile ?? '')
     })
@@ -401,14 +527,19 @@ function makeHandClickable(): void {
 
 function handTileFromEvent(handEl: HTMLElement, event: Event): HTMLElement | null {
   const target = event.target instanceof Element ? event.target.closest<HTMLElement>('.tile.clickable') : null
-  return target?.parentElement === handEl ? target : null
+  return target && handEl.contains(target) ? target : null
 }
 
 function syncHandSelection(handEl: HTMLElement, preferred?: HTMLElement): void {
-  const tiles = Array.from(handEl.children).filter(
-    (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.dataset.tile),
-  )
+  const tiles = Array.from(handEl.querySelectorAll<HTMLElement>('.tile[data-tile]'))
   for (const tile of tiles) tile.classList.remove('selected', 'default-selected')
+
+  if (store.declareWaitMode) {
+    for (const tile of tiles) {
+      if (tile.dataset.tile === store.declareWaitSelection) tile.classList.add('selected')
+    }
+    return
+  }
 
   if (_selectionExplicit && _selectedTile) {
     const selected = preferred?.dataset.tile === _selectedTile
@@ -432,8 +563,11 @@ function syncHandSelection(handEl: HTMLElement, preferred?: HTMLElement): void {
 
 export function initKeyboardShortcuts(render: () => void): void {
   document.addEventListener('keydown', (e) => {
+    if ((el('fans-box') as HTMLDialogElement).open) return
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
     if (!store.myTurnOptions.length || store.currentSeat !== store.mySeat) return
+    if (store.declareWaitMode) return
+    if (_autoWinTimer !== null) return
 
     if (e.code === 'Space') {
       e.preventDefault()
@@ -446,7 +580,7 @@ export function initKeyboardShortcuts(render: () => void): void {
     }
 
     const shortcutIndex = '1234567890qwe'.indexOf(e.key.toLowerCase())
-    if (store.quickDiscardEnabled && shortcutIndex >= 0) {
+    if (shortcutIndex >= 0) {
       if (!store.myTurnOptions.includes('discard')) return
       const tile = shortcutDiscardTiles()[shortcutIndex]
       if (!tile) return

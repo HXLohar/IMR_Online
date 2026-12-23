@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>盤面編輯器 · IMR 競技麻將</title>
+</head>
+<body>
+  <header class="page-header">
+    <a href="/" class="brand">IMR 競技麻將</a>
+    <div class="editor-actions">
+      <button type="button" id="save-board">儲存 JSON</button>
+      <button type="button" id="load-board">載入 JSON</button>
+      <input type="file" id="board-file" accept=".json,application/json" hidden>
+      <button type="button" id="export" class="primary">匯出 PNG</button>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <h1>盤面編輯器</h1>
+      <p>從牌庫拖牌，或點選牌張後再點目標區域。同一牌河內拖到另一張牌上可對調，雙擊牌張或鳴牌可移除。</p>
+      <div class="phase-setting">
+        <label>盤面狀態
+          <select id="phase">
+            <option value="0">自家（東家）回合，尚未出牌</option>
+            <option value="1">南家已出牌，等待響應</option>
+            <option value="2">西家已出牌，等待響應</option>
+            <option value="3">北家已出牌，等待響應</option>
+          </select>
+        </label>
+        <label>巡數 <input type="number" id="round" min="1" step="1" value="1" required></label>
+        <button type="button" id="random-rivers" title="依巡數與鳴牌重新填充四家牌河">隨機填充牌河</button>
+      </div>
+    </div>
+    <div class="workspace">
+      <aside id="palette">
+        <h2>可用牌張</h2>
+        <p>數字為剩餘張數。背面牌可用於牌種未知的手牌或棄牌。</p>
+        <div id="palette-tiles"></div>
+        <div class="selection-bar">
+          <span id="selection">尚未選牌</span>
+          <button type="button" id="remove-tile" disabled>移除選牌</button>
+        </div>
+        <p id="status" role="status"></p>
+      </aside>
+      <div class="diagram-scroll">
+        <section id="diagram" aria-label="四家盤面">
+          <h2 class="diagram-title">IMR 麻將盤面</h2>
+          <p id="diagram-phase" role="status"></p>
+          <div id="seats">
+            <section id="rivers" aria-label="中央牌河"><h3>牌河</h3></section>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <form id="save-form">
+      <h2 id="save-title">儲存盤面</h2>
+      <label>檔名 <input id="save-name" type="text" value="IMR-麻將盤面" maxlength="120" required></label>
+      <div class="dialog-actions">
+        <button type="button" id="cancel-save">取消</button>
+        <button type="submit" class="primary">下載 JSON</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="call-dialog" aria-labelledby="call-title">
+    <form id="call-form">
+      <h2 id="call-title"></h2>
+      <label>方式
+        <select id="call-kind">
+          <option value="straight_call">吃</option>
+          <option value="triplet_call">碰</option>
+          <option value="direct_quad_call">明槓</option>
+          <option value="upgraded_quad_declare">補槓（加槓）</option>
+          <option value="concealed_quad_declare">暗槓</option>
+        </select>
+      </label>
+      <label id="source-field">來源
+        <select id="call-source">
+          <option value="3">上家</option>
+          <option value="2">對家</option>
+          <option value="1">下家</option>
+        </select>
+      </label>
+      <label><span id="tile-field-label">鳴牌牌種</span><select id="call-tile"></select></label>
+      <label id="sequence-field">順子<select id="call-sequence"></select></label>
+      <div id="call-preview" aria-label="鳴牌預覽"></div>
+      <p id="call-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" id="delete-call">移除鳴牌</button>
+        <button type="button" id="cancel-call">取消</button>
+        <button type="submit" id="save-call" class="primary">加入鳴牌</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/src/board-editor.ts"></script>
+</body>
+</html>

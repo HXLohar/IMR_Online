@@ -1,4 +1,4 @@
-// Local view state — driven entirely by server pushes
+// Local view state — server pushes plus small UI-only selection state
 
 export interface OtherPlayer {
   seat: number
@@ -27,6 +27,30 @@ export interface WaitOption {
   discard: string
   waits: string[]
   outs: number
+  details: TenpaiDetails | null
+}
+
+export interface TenpaiWait {
+  tile: string
+  remaining: number
+  ron: number
+  tsumo: number
+  ron_ok: boolean
+  tsumo_ok: boolean
+  tsumo_waived: boolean
+}
+
+export interface TenpaiDetails {
+  pass_count: number
+  declared_wait: boolean
+  concealed: boolean
+  threshold: number
+  waits: TenpaiWait[]
+}
+
+export interface DeclaredWaitMark {
+  tile: string
+  riverIndex: number
 }
 
 export interface GameStore {
@@ -57,13 +81,19 @@ export interface GameStore {
 
   // Turn options
   myTurnOptions: string[]
+  winScore: number | null
   concealedQuadTiles: string[]
   upgradedQuadTiles: string[]
   waitOptions: WaitOption[]
+  tenpaiDetails: TenpaiDetails | null
+  declaredWaitMarks: Record<number, DeclaredWaitMark>
   drawnTile: string | null
   turnId: number | null
   turnDeadlineAt: number | null
-  quickDiscardEnabled: boolean
+
+  // Local declare-wait selection UI (not a server game state)
+  declareWaitMode: boolean
+  declareWaitSelection: string | null
 
   // Claim window
   claimOptions: string[]
@@ -102,13 +132,17 @@ export const store: GameStore = {
   handNo: 1,
   totalHands: 1,
   myTurnOptions: [],
+  winScore: null,
   concealedQuadTiles: [],
   upgradedQuadTiles: [],
   waitOptions: [],
+  tenpaiDetails: null,
+  declaredWaitMarks: {},
   drawnTile: null,
   turnId: null,
   turnDeadlineAt: null,
-  quickDiscardEnabled: true,
+  declareWaitMode: false,
+  declareWaitSelection: null,
   claimOptions: [],
   claimTile: null,
   claimFromSeat: null,

@@ -1,8 +1,14 @@
 import { t, onLocaleChange } from './i18n'
 
 export function showFairnessProof(proof: unknown): void {
-  if (!proof) return
-  document.getElementById('fairness-proof-box')!.hidden = false
+  const box = document.getElementById('fairness-proof-box')!
+  if (!proof) {
+    box.hidden = true
+    document.getElementById('fairness-proof')!.textContent = ''
+    ;(document.getElementById('fairness-verify-link') as HTMLAnchorElement).removeAttribute('href')
+    return
+  }
+  box.hidden = false
   document.getElementById('fairness-proof')!.textContent = JSON.stringify(proof, null, 2)
   ;(document.getElementById('fairness-verify-link') as HTMLAnchorElement).href =
     `/fairness.html?view=verify#proof=${encodeURIComponent(JSON.stringify(proof))}`

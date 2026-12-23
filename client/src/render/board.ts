@@ -1,6 +1,8 @@
 import { store } from '../state/store'
+import type { TenpaiDetails } from '../state/store'
 import { sortTiles } from '../tiles'
 import { onLocaleChange, resolveMessage, t, type LocalizedMessage, type TranslationKey } from '../i18n'
+import { renderCall } from './call'
 import { makeTile } from './tile'
 export { makeTile } from './tile'
 
@@ -10,39 +12,6 @@ function el(id: string): HTMLElement {
 
 function clearEl(id: string): void {
   el(id).innerHTML = ''
-}
-
-function parseTilesFromCallStr(callStr: string): string[] {
-  const inner = callStr.replace(/[\[\]]/g, '').replace('*', '')
-  return inner.match(/(?:Wh|[1-9][bcdBCD]|[ESWNRG])/g) ?? [inner]
-}
-
-function parseCallDisplay(callStr: string): { kind: string; source: string; claimedIndex: number; tiles: string[] } {
-  const parts = callStr.split('|')
-  if (parts.length >= 4) {
-    return { kind: parts[0], source: parts[1], claimedIndex: Number(parts[2]), tiles: parseTilesFromCallStr(parts.slice(3).join('|')) }
-  }
-  if (parts.length >= 3) {
-    return { kind: parts[0], source: parts[1], claimedIndex: -1, tiles: parseTilesFromCallStr(parts.slice(2).join('|')) }
-  }
-  return { kind: 'open', source: '', claimedIndex: -1, tiles: parseTilesFromCallStr(callStr) }
-}
-
-function renderCall(callStr: string): HTMLElement {
-  const call = parseCallDisplay(callStr)
-  const group = document.createElement('div')
-  group.className = `call-group ${call.kind === 'concealed_quad_declare' ? 'concealed-call' : 'open-call'}`
-  const row = document.createElement('div')
-  row.className = 'call-tiles'
-  call.tiles.forEach((t, i) => row.appendChild(makeTile(t, i === call.claimedIndex ? ['claimed-tile'] : [])))
-  group.appendChild(row)
-  if (call.source) {
-    const source = document.createElement('div')
-    source.className = 'call-source'
-    source.textContent = localizeCallSource(call.source)
-    group.appendChild(source)
-  }
-  return group
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +55,7 @@ export function renderBoard(): void {
     section.dataset.seat = String(seat)
     section.classList.toggle('is-active-turn', seat === store.currentSeat)
     const player = playerAt(seat)
+    section.classList.toggle('has-calls', Boolean(store.others[seat]?.calls.length))
     const declaredWait = Boolean(player?.hasDeclaredWait)
     section.classList.toggle('has-declared-wait', declaredWait)
     const waitBadge = section.querySelector('.wait-status-badge') as HTMLElement | null
@@ -99,11 +69,14 @@ export function renderBoard(): void {
   const playerArea = el('player-area')
   playerArea.dataset.seat = String(store.mySeat)
   playerArea.classList.toggle('is-active-turn', store.mySeat === store.currentSeat)
+  playerArea.classList.toggle('has-declared-wait', store.hasDeclaredWait)
   renderPlayerInfo(playerArea, store.mySeat, t('seat.self'))
   renderWaitInfo()
+  renderTenpaiDetails()
   renderRiver(store.mySeat, 'river-0')
   renderLatestDiscard()
   renderHand()
+  renderDeclareWaitPanel()
 }
 
 function renderWaitInfo(): void {
@@ -132,6 +105,74 @@ function renderWaitInfo(): void {
   }
 }
 
+function renderTenpaiDetails(): void {
+  const toggle = el('tenpai-info-toggle') as HTMLButtonElement
+  const handToggle = el('tenpai-hand-toggle') as HTMLButtonElement
+  const panel = el('tenpai-info-panel')
+  const body = el('tenpai-info-body')
+  const details = store.tenpaiDetails
+  const hasDetails = Boolean(details && details.waits.length)
+  toggle.hidden = !hasDetails
+  handToggle.hidden = !hasDetails
+  if (!hasDetails || !details) {
+    panel.hidden = true
+    el('player-area').classList.remove('tenpai-panel-open')
+    toggle.setAttribute('aria-expanded', 'false')
+    handToggle.setAttribute('aria-expanded', 'false')
+    body.replaceChildren()
+    return
+  }
+
+  body.replaceChildren()
+  appendTenpaiInfo(body, details, true, true)
+}
+
+function appendTenpaiInfo(container: HTMLElement, details: TenpaiDetails, showDeclared: boolean, showRequirement = true): void {
+  if (showRequirement) {
+    const requirement = document.createElement('div')
+    requirement.className = 'tenpai-requirement'
+    requirement.textContent = t('board.tenpaiRequirement', { threshold: details.threshold })
+    const pass = document.createElement('span')
+    pass.className = `tenpai-pass${details.pass_count > 0 ? ' is-checked' : ''}`
+    pass.textContent = `${details.pass_count > 0 ? '✓ ' : ''}${t('board.tenpaiPassUsed')}`
+    requirement.appendChild(pass)
+    if (showDeclared && details.declared_wait) {
+      const declared = document.createElement('span')
+      declared.className = 'tenpai-declared'
+      declared.textContent = t('board.tenpaiDeclared')
+      requirement.appendChild(declared)
+    }
+    container.appendChild(requirement)
+  }
+
+  for (const wait of details.waits) {
+    const row = document.createElement('div')
+    const valid = wait.ron_ok || wait.tsumo_ok
+    row.className = `tenpai-wait ${valid ? 'is-valid' : 'is-insufficient'}`
+    row.appendChild(makeTile(wait.tile, ['small-tile']))
+    const info = document.createElement('div')
+    info.className = 'tenpai-wait-info'
+    const remaining = document.createElement('span')
+    remaining.className = 'tenpai-remaining'
+    remaining.textContent = t('board.tenpaiRemaining', { count: wait.remaining })
+    const ron = document.createElement('span')
+    ron.className = `tenpai-score ${wait.ron_ok ? 'is-ok' : 'is-no'}`
+    ron.textContent = t('board.tenpaiRon', { score: wait.ron })
+    if (!wait.ron_ok) ron.append(document.createTextNode(` ${t('board.tenpaiInsufficient')}`))
+    const tsumo = document.createElement('span')
+    tsumo.className = `tenpai-score ${wait.tsumo_ok ? 'is-ok' : 'is-no'}`
+    tsumo.textContent = t('board.tenpaiTsumo', { score: wait.tsumo })
+    if (!wait.tsumo_ok) {
+      tsumo.append(document.createTextNode(` ${t('board.tenpaiInsufficient')}`))
+    } else if (wait.tsumo_waived) {
+      tsumo.append(document.createTextNode(` ${t('board.tenpaiConcealedTsumo')}`))
+    }
+    info.append(remaining, ron, tsumo)
+    row.appendChild(info)
+    container.appendChild(row)
+  }
+}
+
 function renderRiver(seat: number, riverId: string): void {
   const riverEl = el(riverId)
   riverEl.replaceChildren()
@@ -142,25 +183,42 @@ function renderRiver(seat: number, riverId: string): void {
     ? store.river
     : (store.others[seat]?.river ?? [])
   const calledIdxs = store.calledRiverTiles[seat] ?? []
+  const declaredMark = store.declaredWaitMarks[seat]
 
   river.forEach((t, i) => {
     if (calledIdxs.includes(i)) {
       const slot = document.createElement('div')
       slot.className = 'river-slot'
+      if (declaredMark?.riverIndex === i) slot.classList.add('declared-wait-slot')
       tiles.appendChild(slot)
       return
     }
     const tileEl = makeTile(t, ['small-tile'])
+    if (declaredMark?.riverIndex === i) tileEl.classList.add('declared-wait-tile')
     tiles.appendChild(tileEl)
   })
+
+  // Long rivers grow instead of scrolling: our river and the opposite river
+  // grow away from the table centre (4th row), while side rivers widen so the
+  // rotated 6th row is not clipped.
+  const columns = riverId === 'river-0' || riverId === 'river-2' ? 7 : 4
+  const rows = Math.ceil(river.length / columns)
+  const isLong = riverId === 'river-0' || riverId === 'river-2' ? rows > 3 : rows > 5
+  riverEl.classList.toggle('is-long', isLong)
+  riverEl.dataset.rows = String(rows)
 }
 
 function renderCalls(seat: number, callsId: string): void {
   clearEl(callsId)
   const calls = seat === store.mySeat ? store.calls : (store.others[seat]?.calls ?? [])
+  const target = el(callsId)
+  target.classList.toggle('has-quad', calls.some((call) => call.includes('quad')))
+  // The two side players stack melds bottom-to-top, so their newest call is
+  // displayed at the top and call #1 at the bottom.
+  const ordered = callsId === 'calls-1' || callsId === 'calls-3' ? [...calls].reverse() : calls
 
-  for (const callStr of calls) {
-    el(callsId).appendChild(renderCall(callStr))
+  for (const callStr of ordered) {
+    target.appendChild(renderCall(callStr, { showSource: false }))
   }
 }
 
@@ -219,10 +277,20 @@ function renderHand(): void {
 
   // Keep calls outside the selectable hand so the hand stays a single visual row.
   for (const callStr of store.calls) {
-    el('calls-0').appendChild(renderCall(callStr))
+    el('calls-0').appendChild(renderCall(callStr, { showSource: false }))
   }
 
-  // Separate the drawn tile from the rest only during my active turn
+  const handTiles = document.createElement('div')
+  handTiles.className = 'hand-tiles'
+  handTiles.classList.toggle('is-declared-wait', store.hasDeclaredWait)
+
+  const declareMode = store.declareWaitMode && store.waitOptions.length > 0
+  const candidates = declareMode
+    ? new Set(store.waitOptions.map((option) => option.discard))
+    : null
+
+  // Keep the drawn tile outside the declared-wait frame: it is a separate
+  // right-hand tile and the default discard selection.
   const isMyTurn = store.myTurnOptions.length > 0
   let drawnTile: string | null = (isMyTurn && store.drawnTile) ? store.drawnTile : null
   let restHand: string[]
@@ -235,13 +303,61 @@ function renderHand(): void {
     restHand = store.hand
   }
 
-  for (const t of sortTiles(restHand)) {
-    handEl.appendChild(makeTile(t, ['clickable']))
+  const appendTile = (tile: string, drawn: boolean, target: HTMLElement = handTiles): void => {
+    if (candidates) {
+      if (candidates.has(tile)) {
+        const classes = ['clickable', 'declare-wait-candidate']
+        if (drawn) classes.push('drawn-tile')
+        if (store.declareWaitSelection === tile) classes.push('selected')
+        target.appendChild(makeTile(tile, classes))
+      } else {
+        const classes = ['declare-wait-disabled']
+        if (drawn) classes.push('drawn-tile')
+        target.appendChild(makeTile(tile, classes))
+      }
+      return
+    }
+    const classes = ['clickable']
+    if (drawn) classes.push('drawn-tile')
+    target.appendChild(makeTile(tile, classes))
   }
 
-  if (drawnTile !== null) {
-    const drawnEl = makeTile(drawnTile, ['clickable', 'drawn-tile'])
-    handEl.appendChild(drawnEl)
+  for (const t of sortTiles(restHand)) appendTile(t, false)
+  handEl.appendChild(handTiles)
+  if (drawnTile !== null) appendTile(drawnTile, true, handEl)
+}
+
+function renderDeclareWaitPanel(): void {
+  const panel = el('declare-wait-panel')
+  const body = el('declare-wait-body')
+  const playerArea = el('player-area')
+  const selected = store.declareWaitSelection
+  const option = selected ? store.waitOptions.find((item) => item.discard === selected) : null
+  const open = store.declareWaitMode && Boolean(selected && option)
+  playerArea.classList.toggle('declare-wait-open', store.declareWaitMode)
+  panel.hidden = !open
+  if (!open || !selected || !option) {
+    body.replaceChildren()
+    return
+  }
+
+  body.replaceChildren()
+  const lead = document.createElement('div')
+  lead.className = 'declare-wait-lead'
+  lead.appendChild(makeTile(selected, ['small-tile']))
+  const label = document.createElement('span')
+  label.textContent = t('controls.declareWaitDiscard', { tile: selected })
+  lead.appendChild(label)
+  body.appendChild(lead)
+  if (option.details) {
+    appendTenpaiInfo(body, option.details, false, false)
+  } else {
+    const fallback = document.createElement('div')
+    fallback.className = 'wait-info-row'
+    fallback.textContent = t('board.waitInfoRow', {
+      discard: option.discard, waits: option.waits.join('/'), outs: option.outs,
+    })
+    body.appendChild(fallback)
   }
 }
 
@@ -306,27 +422,6 @@ function renderLog(): void {
     div.textContent = resolveMessage(entry.message)
     log.appendChild(div)
   }
-}
-
-function localizeCallSource(source: string): string {
-  const [base, suffix] = source.split(' + ')
-  const actionKeys: Record<string, TranslationKey> = {
-    '吃': 'controls.eat', '碰': 'controls.pong', '明槓': 'controls.exposedKong',
-    '明杠': 'controls.exposedKong', Chow: 'controls.eat', Pong: 'controls.pong', 'Open kong': 'controls.exposedKong',
-    '暗槓': 'controls.concealedKong', '暗杠': 'controls.concealedKong', 'Concealed kong': 'controls.concealedKong',
-    '補槓': 'controls.addedKong', '补杠': 'controls.addedKong', 'Added kong': 'controls.addedKong',
-  }
-  const relationKeys: Record<string, TranslationKey> = {
-    '上家': 'seat.previous', '下家': 'seat.next', '對家': 'seat.opposite', '对家': 'seat.opposite',
-    'Previous player': 'seat.previous', 'Next player': 'seat.next', Opponent: 'seat.opposite',
-  }
-  const parts = base.split('-')
-  const actionKey = actionKeys[parts[0]]
-  const relationKey = relationKeys[parts.slice(1).join('-')]
-  let localized = actionKey ? t(actionKey) : base
-  if (relationKey) localized += `-${t(relationKey)}`
-  if (suffix) localized += ` + ${t('controls.addedKong')}`
-  return localized
 }
 
 onLocaleChange(() => {
