@@ -131,3 +131,47 @@ def test_pause_precedes_resolution_and_never_opens_a_fake_claim(monkeypatch):
     asyncio.run(g._begin_await_claims(0, T('R')))
     assert events == [1.5, 'claim_resolved', 'advance']
     g.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize('hand', [
+    '[123c]456789c EEE W + W',
+    '123456789c WWW E + E',
+    '[EEEE]123456789c W + W',
+    '[WWWW*]123456789c E + E',
+])
+def test_great_wall_suppresses_its_components(hand):
+    result = best(hand)
+    assert {202, 304, 258, 310} <= {fan.id for fan in result.detected_fans}
+    scores = {a.fan.id: a.score for a in result.achieved_fans}
+    assert scores[310] == 1200
+    assert not {202, 304, 258}.intersection(scores)
+
+
+@pytest.mark.parametrize('hand', [
+    '123456789b EEE W + W',
+    '123456789c EEE S + S',
+    '123456789c NNN W + W',
+    '123456678c EEE W + W',
+])
+def test_great_wall_requires_characters_dragon_and_both_winds(hand):
+    assert 310 not in {a.fan.id for a in best(hand).achieved_fans}
+
+
+@pytest.mark.parametrize('hand, qualifies', [
+    ('[7777c][8888c][9999c]11c78b + 9b', False),  # 98 Characters, despite 24 Bamboo
+    ('[7777c][8888c][9999c]22cEE + E', True),  # 100 plus an honor triplet
+    ('[7777c][8888c][9999c]111c E + E', False),  # 99
+    ('[7777c][8888c][9999c]22c34d + 5d', True),  # 100
+    ('[7777c*][8888c][9999c]33c34d + 5d', True),  # 102
+    ('[7777d][8888d][9999d]22d34c + 5c', False),
+    ('[666c][777c][888c]999c5c + 5c', True),  # 100 without quads
+    ('7777888899996c + 6c', True),  # 108, seven pairs
+])
+def test_million_lions_counts_only_character_tiles(hand, qualifies):
+    results = [calculate_score(e) for e in analyze_hand(hand)['explanations']]
+    assert results
+    for result in results:
+        fans = {a.fan.id: a.fan for a in result.achieved_fans}
+        assert (126 in fans) is qualifies
+        if qualifies:
+            assert fans[126].value == 4000 and fans[126].is_excellence

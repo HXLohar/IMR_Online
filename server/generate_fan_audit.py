@@ -43,6 +43,14 @@ def mutate_example(base: ParsedHand, rng: random.Random, target_id: int) -> Pars
     dragons = dict(zip(range(1, 4), rng.sample(range(1, 4), 3)))
     reflect = rng.random() < 0.5
 
+    # These examples depend on a specific suit, ranks or compass directions.
+    if target_id in (126, 310):
+        suits = {suit: suit for suit in SUITS}
+    if target_id == 126:
+        reflect = False
+    if target_id == 310:
+        winds[1], winds[3] = rng.sample((1, 3), 2)
+
     def change(tile: Tile) -> Tile:
         if tile.tile_type in suits:
             return Tile(suits[tile.tile_type], 10 - tile.value if reflect else tile.value)
@@ -76,7 +84,7 @@ def mutate_example(base: ParsedHand, rng: random.Random, target_id: int) -> Pars
         full = [Tile(tile.tile_type, tile.value + offset) for tile in full]
     source_explanations = find_all_explanations(base)
     pair = source_explanations[0].pair if source_explanations else None
-    if pair and target_id not in (101, 102, 104, 105, 121, 122) and rng.random() < 0.8:
+    if pair and target_id not in (101, 102, 104, 105, 121, 122, 126, 310) and rng.random() < 0.8:
         old_pair = change(pair[0])
         counts = Counter(full + [tile for call in calls for tile in call.tiles])
         options = [tile for tile in ALL_TILES if tile != old_pair and counts[tile] <= 2]

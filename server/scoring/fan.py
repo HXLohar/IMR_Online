@@ -281,7 +281,7 @@ def check_hand_format(explanation: HandExplanation, required_format: str) -> boo
 
 
 # =============================================================================
-# FAN DETECTION FUNCTIONS - EXCELLENCE FANS (101-124)
+# FAN DETECTION FUNCTIONS - EXCELLENCE FANS (101-126)
 # =============================================================================
 
 def check_101_supreme_nine_gates(explanation: HandExplanation) -> bool:
@@ -893,6 +893,12 @@ def check_124_four_concealed_triplets(explanation: HandExplanation) -> bool:
     return len(concealed) == 4
 
 
+def check_126_million_lions(explanation: HandExplanation) -> bool:
+    """Count each physical Character tile, including the fourth tile of every kong."""
+    return sum(tile.value for tile in get_all_tiles(explanation)
+               if tile.tile_type == TileType.CHARACTER) >= 100
+
+
 # =============================================================================
 # FAN DETECTION FUNCTIONS - FLUSH/NUMBER PATTERNS (201-218)
 # =============================================================================
@@ -1493,7 +1499,7 @@ def check_266_minor_four_consecutive_triplets(explanation: HandExplanation) -> b
 
 
 # =============================================================================
-# FAN DETECTION FUNCTIONS - STRAIGHT PATTERNS (301-309)
+# FAN DETECTION FUNCTIONS - STRAIGHT PATTERNS (301-310)
 # =============================================================================
 
 def check_301_mixed_dragon_party(explanation: HandExplanation) -> bool:
@@ -1751,6 +1757,18 @@ def check_309_twin_straights(explanation: HandExplanation) -> bool:
     return False
 
 
+def check_310_great_wall(explanation: HandExplanation) -> bool:
+    """Character dragon straight plus East and West as a triplet/kong and pair."""
+    sets = get_triplets_and_quads(explanation)
+    if len(sets) != 1 or not explanation.pair:
+        return False
+    if {sets[0].tiles[0], explanation.pair[0]} != {Tile(TileType.WIND, 1), Tile(TileType.WIND, 3)}:
+        return False
+    return {get_straight_key(group) for group in get_straights(explanation)} == {
+        (TileType.CHARACTER, start) for start in (1, 4, 7)
+    }
+
+
 # =============================================================================
 # FAN DETECTION FUNCTIONS - HAND TYPES (401-413)
 # =============================================================================
@@ -1935,7 +1953,7 @@ def check_501_self_drawn(explanation: HandExplanation) -> bool:
 # =============================================================================
 
 FAN_CHECKERS = {
-    # Excellence Fans (101-124)
+    # Excellence Fans (101-126)
     101: check_101_supreme_nine_gates,
     102: check_102_nine_gates,
     103: check_103_quadruple_straights,
@@ -1958,6 +1976,7 @@ FAN_CHECKERS = {
     122: check_122_thirteen_orphans,
     123: check_123_triple_premium_seven_pairs,
     124: check_124_four_concealed_triplets,
+    126: check_126_million_lions,
 
     # Flush/Number Patterns (201-218)
     201: check_201_pure_flush,
@@ -1996,7 +2015,7 @@ FAN_CHECKERS = {
     264: check_264_three_consecutive_triplets,
     265: check_265_mixed_three_consecutive_triplets,
 
-    # Straight Patterns (301-309)
+    # Straight Patterns (301-310)
     301: check_301_mixed_dragon_party,
     302: check_302_four_chained_straights,
     303: check_303_three_consecutive_straights,
@@ -2006,6 +2025,7 @@ FAN_CHECKERS = {
     307: check_307_mixed_triple_straights,
     308: check_308_double_twin_straights,
     309: check_309_twin_straights,
+    310: check_310_great_wall,
 
     # Hand Types (401-413)
     401: check_401_all_triplets,

@@ -170,7 +170,7 @@ def test_catalog_and_claim_http_routes(tmp_path, monkeypatch):
             'username': 'catalog_user', 'password': 'long enough password',
         }).json()['user']
         fans = client.get('/api/fans').json()['fans']
-        assert len(fans) == 79
+        assert len(fans) == 81
         assert next(fan for fan in fans if fan['id'] == 264)['level'] == 4
         example_fan = next(fan for fan in fans if fan['id'] == 103)
         assert example_fan['desc_c'] and example_fan['desc_e']

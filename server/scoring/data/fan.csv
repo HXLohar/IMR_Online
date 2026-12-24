@@ -22,6 +22,7 @@ id,is_excellence,override,value,name_e,name_c,hand_format,desc_e,desc_c,examples
 123,TRUE,402,4000,TRIPLE PREMIUM SEVEN PAIRS,三豪華七對,seven_pairs,"Winning hand being [Seven Pairs] that contains 3x ""Four of a kind"".",和牌手牌為[七對]且包含3組四張一樣的牌.,22223333b 66888d + 8d
 124,TRUE,254,2500,FOUR CONCEALED TRIPLETS,四暗刻,TTTTp,"Winning hand being [All Triplets], and all 4 triplets are concealed (drawn by yourself).","和牌手牌為[碰碰和], 且所有刻均為暗刻 (自己摸到)",[7777c*] 2255b 999d NNN + 5b*
 125,TRUE,"407, 411",5500,Win on an Opening Quad,槓頭和,,Win on a quad supplement before your first discard or redraw. Consecutive quads are allowed regardless of other calls. Excludes Win After a Quad and Heavenly Wait.,本人尚未出牌或重摸，槓後補牌自摸。莊家暗槓，閒家明暗槓皆可，允許連槓，不受他家吃碰影響。不加計槓上開花、天聽。,23456b [9999c*][EEEE] 77c + 1b* +AQ +OQ
+126,TRUE,,4000,A Million Lions,百萬雄獅,,The ranks of all Character tiles in the winning hand total at least 100. Count all four tiles of each kong. Other suits and honors are allowed.,和牌手牌中所有萬子的序數總和至少為100（含100）。槓按四張計算，其他花色及字牌不計入總和。,[7777c][8888c][9999c]22c34d + 5d
 201,FALSE,202,1000,Pure Flush,清一色,,Winning hang consists of only a single suit.,和牌手牌僅包含一種花色.,[123b][333b][567b]7799b + 9b*
 202,FALSE,,200,Mixed Flush,混一色,,Winning hang consists of only a single suit and honor tiles.,和牌手牌僅包含一種花色以及字牌.,[123b][333b][567b]77b GG + G*
 203,FALSE,204,700,Pure Outside Hand,清全帶幺,S???p,"All 4 groups of Winning hand involves a terminal tile, with a pair of terminal tiles.","和牌手牌的四副均包含序數幺久牌, 且以一對序數幺久牌做將.",[123b]11189c78999d + 7c
@@ -64,6 +65,7 @@ id,is_excellence,override,value,name_e,name_c,hand_format,desc_e,desc_c,examples
 307,FALSE,309,300,Mixed Triple Straights,三色三同順,SSS?p,Winning hand contains three straights of different suits with the same number.,"和牌手牌包含三個花色不相同, 點數相同的順子.",[234b][234d]2345678c + 5c*
 308,FALSE,"309, 405",800,Double Twin Straights,兩般高,SSSSp,Winning hand contains two [Twin Straight]. Overrides [Twin Straight].,和牌手牌有兩個[一般高]. 不再加計[一般高].,[123d]5566779c123d + 9c*
 309,FALSE,,100,Twin Straights,一般高,SS??p,Winning hand contains two straight of the same suit and number.,和牌手牌包含兩副花色和序數都一樣的順子.,[123d]4556679c123d + 9c*
+310,FALSE,"202, 304, 258",1200,The Great Wall,萬里長城,TSSSp,"Form 123, 456 and 789 of Characters with a triplet or kong of East and a pair of West, or vice versa. Excludes Mixed Flush, Dragon Straight and Wind Triplet.",萬子清龍（123、456、789萬），東風與西風一組為刻或槓，另一組為將。不加計混一色、清龍、風刻。,[123c]456789c EEE W + W
 401,FALSE,405,300,All Triplets,碰碰和,TTTTp,All 4 groups in the winning hand are Triplets.,和牌手牌包含4副刻/槓.,[111b][333d]222666c R + R
 402,FALSE,403,1600,Double Premium Seven Pairs,雙豪華七對,seven_pairs,"Winning hand being [Seven Pairs] that contains 2x ""Four of a kind"".",和牌手牌為[七對]且包含2組四張一樣的牌.,22226666899c22d + 8c
 403,FALSE,404,800,Premium Seven Pairs,豪華七對,seven_pairs,"Winning hand being [Seven Pairs] that contains 1x ""Four of a kind"".",和牌手牌為[七對]且包含1組四張一樣的牌.,22226677899c22d + 8c

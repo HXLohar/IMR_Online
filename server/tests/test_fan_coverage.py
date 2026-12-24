@@ -21,7 +21,7 @@ def fan_rows():
 def test_every_csv_fan_has_a_checker():
     fans = load_fans_from_csv(str(FAN_CSV))
     assert set(fans) == set(FAN_CHECKERS)
-    assert len(fans) == 79
+    assert len(fans) == 81
 
 
 def test_fan_overrides_have_no_mutual_or_unknown_targets():
