@@ -21,7 +21,7 @@ from scoring.parsing import Call
 
 
 # Fan IDs that do NOT count toward the win threshold
-_THRESHOLD_EXCLUDED = {407, 408, 409, 111, 112, 411, 401}
+_THRESHOLD_EXCLUDED = {407, 408, 409, 111, 112, 411}
 
 
 @dataclass
@@ -57,6 +57,8 @@ def meets_threshold(
     pass_count: int,
     is_concealed: bool,
     has_declared_wait: bool,
+    *,
+    respect_test_overrides: bool = True,
 ) -> bool:
     """
     Return True if the hand meets the win threshold (起和門檻).
@@ -70,7 +72,7 @@ def meets_threshold(
       - player has rang_guo ≥ 1
       - tsumo (always allowed for concealed)
     """
-    if (
+    if respect_test_overrides and (
         os.getenv('IMR_DISABLE_WIN_THRESHOLD') == '1'
         or os.getenv('IMR_WIN_THRESHOLD_MODE') == 'test'
         or os.getenv('IMR_MIN_WIN_SCORE') == '0'

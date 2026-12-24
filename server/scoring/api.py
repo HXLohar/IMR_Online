@@ -109,20 +109,24 @@ def score_hand(
     Score the best explanation of the hand.
     Returns the highest-scoring ScoringResult, or None if not a winning hand.
     """
+    results = score_hand_explanations(hand_tiles, calls, winning_tile, flags)
+    return max(results, key=lambda result: result.total_score) if results else None
+
+
+def score_hand_explanations(
+    hand_tiles: List[Tile],
+    calls: List[Call],
+    winning_tile: Tile,
+    flags: WinFlags,
+) -> List[ScoringResult]:
+    """Score every valid decomposition in parser order."""
     parsed = _make_parsed_hand(hand_tiles, calls, winning_tile, flags)
     ok, _ = validate_hand(parsed)
     if not ok:
-        return None
+        return []
     explanations = find_all_explanations(parsed)
-    if not explanations:
-        return None
     fans = _fans()
-    best: Optional[ScoringResult] = None
-    for exp in explanations:
-        result = calculate_score(exp, fans)
-        if best is None or result.total_score > best.total_score:
-            best = result
-    return best
+    return [calculate_score(exp, fans) for exp in explanations]
 
 
 def waits(hand_tiles: List[Tile], calls: List[Call]) -> List[Tile]:

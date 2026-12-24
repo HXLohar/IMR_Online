@@ -9,11 +9,8 @@ from scoring.parsing import analyze_hand
 
 FAN_CSV = Path(__file__).parents[1] / 'scoring' / 'data' / 'fan.csv'
 
-# The source CSV contains 11 malformed examples. Keep the data issue visible
-# and isolated until the missing rule-source corrections are available.
-KNOWN_INVALID_EXAMPLES = {
-    '114', '203', '204', '208', '257', '258', '408', '409', '410', '411', '412',
-}
+# Add an ID here only when a source example is intentionally retained as invalid.
+KNOWN_INVALID_EXAMPLES = set()
 
 
 def fan_rows():
@@ -24,7 +21,7 @@ def fan_rows():
 def test_every_csv_fan_has_a_checker():
     fans = load_fans_from_csv(str(FAN_CSV))
     assert set(fans) == set(FAN_CHECKERS)
-    assert len(fans) == 80
+    assert len(fans) == 81
 
 
 def test_fan_overrides_have_no_mutual_or_unknown_targets():

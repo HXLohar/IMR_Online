@@ -18,7 +18,10 @@ kms = ["boto3>=1.34"]
 dev = ["pytest>=8", "httpx"]
 
 [tool.setuptools]
-py-modules = ["app", "db", "multiplayer", "fairness", "rotate_server_key"]
+py-modules = ["app", "db", "multiplayer", "fairness", "progression", "rating", "rotate_server_key"]
+
+[tool.setuptools.package-data]
+scoring = ["data/*.csv", "data/*.json"]
 
 [tool.setuptools.packages.find]
 where = ["."]

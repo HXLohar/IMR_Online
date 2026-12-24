@@ -5,6 +5,7 @@ from game import fsm
 from game.fsm import FSMState, GameState, resolve_claims, ClaimResolution
 from game.player_state import PlayerState
 from game.tiles import tile_from_str as T, tile_to_str, tiles_from_str as tiles
+from scoring.parsing import Call, CallType
 
 
 def mkdiscard(tile_str: str = '5c'):
@@ -219,7 +220,7 @@ def test_redraw_discards_opens_claims_then_draws_for_same_player():
     assert game.current_seat == 0
     assert ('broadcast', {
         'type': 'discarded', 'seat': 0, 'tile': 'E', 'face_down': False,
-        'pass_count': 0, 'straight_triplet_count': 0,
+        'pass_count': 0, 'straight_triplet_count': 0, 'hand_count': 13,
     }) in events
     assert ('broadcast', {'type': 'redraw', 'seat': 0}) in events
 
@@ -270,6 +271,39 @@ def test_no_claim_window_when_only_skip_is_legal():
 
     assert not any(e[0] == 'send' and e[2].get('type') == 'claim_window' for e in events)
     assert game.current_seat == 2
+
+
+def test_below_threshold_win_is_hidden_so_direct_kong_is_offered():
+    """A shape win with 0 fan must not swallow the claim window.
+
+    Auto-win would otherwise claim the non-scoring win, close the window and
+    deny the player the direct-kong choice on the same discard.
+    """
+    events = []
+
+    async def send(seat, msg):
+        events.append((seat, msg))
+
+    async def broadcast(msg):
+        pass
+
+    players = [PlayerState(seat=i, name=f'P{i}') for i in range(4)]
+    for player in players:
+        player.hand = tiles('123b456b789d45cES')
+    players[0].hand = tiles('5b6c4c5b6c6c5c')
+    players[0].calls = [
+        Call(CallType.TRIPLET, [T('9d')] * 3),
+        Call(CallType.TRIPLET, [T('9b')] * 3),
+    ]
+    game = GameState(players, send, broadcast)
+    game.wall = FakeWall([T('9b')])
+
+    asyncio.run(game._begin_await_claims(from_seat=1, tile=T('6c')))
+
+    assert game._win_meets_threshold(0, T('6c'), 1) is False
+    windows = [msg for seat, msg in events if seat == 0 and msg.get('type') == 'claim_window']
+    assert windows, 'seat 0 should still get a claim window for the kong'
+    assert windows[0]['your_options'] == ['triplet_call', 'direct_quad_call', 'skip']
 
 
 def test_claim_timeout_auto_uses_one_card_then_waits_and_turn_timeout_uses_next():
@@ -394,7 +428,15 @@ def test_wait_options_count_visible_outs_after_discard():
     other.river_face_down = [False] * 3
     game = GameState([p, other])
 
-    assert game._wait_options(p) == [{'discard': '9d', 'waits': ['3c'], 'outs': 1}]
+    options = game._wait_options(p)
+    assert len(options) == 1
+    option = options[0]
+    assert option['discard'] == '9d'
+    assert option['waits'] == ['3c']
+    assert option['outs'] == 1
+    assert option['details']['declared_wait'] is True
+    assert [row['tile'] for row in option['details']['waits']] == ['3c']
+    assert option['details']['waits'][0]['remaining'] == 1
 
 
 def test_declare_wait_atomically_discards_selected_tile():
@@ -422,3 +464,125 @@ def test_declare_wait_atomically_discards_selected_tile():
     assert any(event[0] == 'broadcast' and event[1]['type'] == 'discarded' for event in events)
     your_turn = next(event[2] for event in reversed(events) if event[0] == 'send' and event[2]['type'] == 'your_turn')
     assert your_turn['your_hand'] == [tile_to_str(tile) for tile in p.hand]
+
+
+def test_public_hand_count_follows_concealed_tiles_after_calls():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = [T('5b')]
+    p.calls = [
+        Call(CallType.TRIPLET, [T('1b')] * 3),
+        Call(CallType.STRAIGHT, [T('2c'), T('3c'), T('4c')]),
+        Call(CallType.QUAD, [T('5d')] * 4),
+        Call(CallType.TRIPLET, [T('9b')] * 3),
+    ]
+    players = [p] + [PlayerState(seat=seat, name=f'P{seat}') for seat in (1, 2, 3)]
+    for other in players[1:]:
+        other.hand = tiles('123b456c789dESWN')
+    game = GameState(players)
+
+    snapshot = game.snapshot(1)
+    public = next(row for row in snapshot['players'] if row['seat'] == 0)
+    assert public['hand_count'] == 1
+    assert len(public['calls']) == 4
+
+
+def test_redraw_ignores_a_called_last_discard():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('123b456b789b12c11d1b')  # last 1b is the drawn tile
+    p.river = [T('Wh'), T('1b')]
+    p.river_face_down = [False, False]
+    game = GameState([p])
+    game._called_river_tiles[0] = [1]  # the 1b was called; White Dragon is the last river tile
+
+    assert game._own_visible_discards(p) == [T('Wh')]
+    assert 'redraw' not in game._compute_turn_options(p, T('1b'))
+
+
+def test_declared_wait_blocks_concealed_quad_that_breaks_seven_pairs():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('223355b1144477d4d')
+    p.has_declared_wait = True
+    p.declared_waits = [T('4d')]
+    game = GameState([p])
+
+    assert game._self_quad_keeps_wait(p, T('4d'), is_added=False) is False
+    assert '4d' not in game._compute_turn_quad_options(p, T('4d'))['concealed']
+
+
+def test_declared_wait_blocks_direct_quad_that_breaks_seven_pairs():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('223355b1144477d')
+    p.has_declared_wait = True
+    p.declared_waits = [T('4d')]
+    game = GameState([p])
+
+    assert game._direct_quad_keeps_wait(p, T('4d')) is False
+
+
+def test_declared_wait_disallows_chi_and_pon():
+    hand = tiles('223355b1144477d')
+
+    claims = fsm.legal_claims(
+        hand=hand, calls=[], discard=T('2b'), from_seat=1, my_seat=0,
+        num_players=4, pass_count=0, has_declared_wait=True,
+    )
+
+    assert claims['straight_call'] == []
+    assert claims['triplet_call'] is False
+
+
+def test_declared_wait_face_down_discard_that_keeps_wait_is_allowed():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('223355b1144477d9b')
+    p.has_declared_wait = True
+    p.declared_waits = [T('4d')]
+    game = GameState([p])
+
+    assert game._discard_keeps_wait(p, T('9b')) is True
+    assert game._discard_keeps_wait(p, T('4d')) is False
+
+
+def test_tenpai_details_use_the_hand_before_the_drawn_tile():
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('123b456b789b12c11d9d')
+    game = GameState([p])
+
+    details = game._tenpai_details(p)
+
+    assert details is not None
+    assert details['declared_wait'] is False
+    assert [row['tile'] for row in details['waits']] == ['3c']
+
+
+def test_declared_wait_records_discard_mark_and_tenpai_details():
+    events = []
+
+    async def send(seat, msg):
+        events.append(('send', seat, msg))
+
+    async def broadcast(msg):
+        events.append(('broadcast', msg))
+
+    p = PlayerState(seat=0, name='Human')
+    p.hand = tiles('123b456b789b12c11d9d')
+    players = [p] + [PlayerState(seat=seat, name=f'P{seat}') for seat in (1, 2, 3)]
+    for other in players[1:]:
+        other.hand = tiles('123b456b789d45cES')
+    game = GameState(players, send, broadcast)
+    game.state = FSMState.PLAYER_TURN
+    game.current_seat = 0
+    game.wall = FakeWall([T('1b')])
+
+    asyncio.run(game._process_turn_action(0, {'action': 'declare_wait', 'tile': '9d'}))
+
+    wait_event = next(event[1] for event in events
+                      if event[0] == 'broadcast' and event[1]['type'] == 'wait_declared')
+    assert wait_event['tile'] == '9d'
+    assert wait_event['river_index'] == 0
+    snapshot = game.snapshot(0)
+    assert snapshot['declared_wait_discards'] == {'0': {'tile': '9d', 'river_index': 0}}
+    assert snapshot['tenpai_details'] is not None
+    assert [row['tile'] for row in snapshot['tenpai_details']['waits']] == ['3c']
+    details_event = next(event[2] for event in reversed(events)
+                         if event[0] == 'send' and event[1] == 0 and event[2]['type'] == 'tenpai_details')
+    assert details_event['tenpai'] is not None

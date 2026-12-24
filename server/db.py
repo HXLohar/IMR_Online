@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -11,10 +12,11 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from progression import (DAILY_WIN_BONUSES, FIRST_FAN_MULTIPLIERS,
-                         fan_level, level_progress, win_exp)
+from progression import (ACHIEVEMENT_REWARDS, DAILY_WIN_BONUSES,
+                         FIRST_FAN_MULTIPLIERS, fan_level, level_progress)
 
 DB_PATH = Path(os.getenv('IMR_DB_PATH', Path(__file__).with_name('imr.sqlite3')))
+REAL_MODES = ('matchmaking', 'room', 'test_room')
 
 
 @contextmanager
@@ -108,8 +110,22 @@ def init_db() -> None:
             overtime_win_count INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (user_id, fan_id)
         );
+        CREATE TABLE IF NOT EXISTS profile_hand_stats (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            hands INTEGER NOT NULL DEFAULT 0,
+            ron_wins INTEGER NOT NULL DEFAULT 0,
+            tsumo_wins INTEGER NOT NULL DEFAULT 0,
+            top_wins_json TEXT NOT NULL DEFAULT '[]'
+        );
         CREATE TABLE IF NOT EXISTS data_migrations (
             id TEXT PRIMARY KEY
+        );
+        CREATE TABLE IF NOT EXISTS user_achievements (
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            achievement_id TEXT NOT NULL,
+            unlocked_at REAL NOT NULL,
+            claimed_at REAL,
+            PRIMARY KEY (user_id, achievement_id)
         );
         ''')
         if 'total_exp' not in {row['name'] for row in conn.execute('PRAGMA table_info(users)')}:
@@ -142,9 +158,13 @@ def init_db() -> None:
         fan_count_columns = {row['name'] for row in conn.execute('PRAGMA table_info(fan_win_counts)')}
         if 'overtime_win_count' not in fan_count_columns:
             conn.execute('ALTER TABLE fan_win_counts ADD COLUMN overtime_win_count INTEGER NOT NULL DEFAULT 0')
+        if not conn.execute("SELECT 1 FROM data_migrations WHERE id='profile_hand_stats_v1'").fetchone():
+            _backfill_profile_hand_stats(conn)
+            conn.execute("INSERT INTO data_migrations VALUES ('profile_hand_stats_v1')")
 
 
-def award_win(match_id: str, hand_no: int, user_id: int, winner: dict) -> int:
+def award_win(match_id: str, hand_no: int, user_id: int, winner: dict,
+              include_sources: bool = False) -> int | dict:
     """Grant one eligible winning hand, including first-fan and daily bonuses."""
     day = time.strftime('%Y-%m-%d', time.gmtime())
     with _connect() as conn:
@@ -154,11 +174,24 @@ def award_win(match_id: str, hand_no: int, user_id: int, winner: dict) -> int:
         inserted = conn.execute('INSERT OR IGNORE INTO exp_awarded_hands VALUES (?, ?, ?, ?)',
                                 (match_id, hand_no, user_id, day))
         if not inserted.rowcount:
-            return 0
-        earned = win_exp(winner['final_score'], winner['win_type'] == 'tsumo', winner['mangan'],
-                         payment_multiplier=2 if winner.get('overtime') else 3)
+            return {'earned': 0, 'sources': []} if include_sources else 0
+        payment_multiplier = 2 if winner.get('overtime') else 3
+        base_exp = winner['final_score'] * payment_multiplier
+        earned = base_exp
+        sources = [{'type': 'win', 'score': winner['final_score'],
+                    'multiplier': payment_multiplier, 'earned': base_exp}]
+        if winner['win_type'] == 'tsumo':
+            tsumo_exp = base_exp // 2
+            earned += tsumo_exp
+            if tsumo_exp:
+                sources.append({'type': 'tsumo_bonus', 'earned': tsumo_exp})
+        if winner['mangan']:
+            earned += base_exp
+            sources.append({'type': 'mangan_bonus', 'earned': base_exp})
         if previous < len(DAILY_WIN_BONUSES):
-            earned += DAILY_WIN_BONUSES[previous]
+            daily_exp = DAILY_WIN_BONUSES[previous]
+            earned += daily_exp
+            sources.append({'type': 'daily_bonus', 'earned': daily_exp})
         for fan in winner['fans']:
             overtime = 1 if winner.get('overtime') else 0
             conn.execute('''INSERT INTO fan_win_counts (user_id, fan_id, win_count, overtime_win_count)
@@ -171,9 +204,55 @@ def award_win(match_id: str, hand_no: int, user_id: int, winner: dict) -> int:
                                  (user_id, fan['id']))
             if first.rowcount:
                 level = fan_level(fan['base_value'])
-                earned += fan['base_value'] * FIRST_FAN_MULTIPLIERS[level - 1]
+                multiplier = FIRST_FAN_MULTIPLIERS[level - 1]
+                first_fan_exp = fan['base_value'] * multiplier
+                earned += first_fan_exp
+                sources.append({'type': 'first_fan', 'fan_id': fan['id'],
+                                'fan_name': fan.get('name', ''),
+                                'fan_name_e': fan.get('name_e', ''),
+                                'score': fan['base_value'], 'multiplier': multiplier,
+                                'earned': first_fan_exp})
         conn.execute('UPDATE users SET total_exp = total_exp + ? WHERE id = ?', (earned, user_id))
-    return earned
+    return {'earned': earned, 'sources': sources} if include_sources else earned
+
+
+def unlock_achievements(user_id: int, achievement_ids: list[str]) -> list[str]:
+    unlocked = []
+    with _connect() as conn:
+        for achievement_id in achievement_ids:
+            if achievement_id not in ACHIEVEMENT_REWARDS:
+                raise ValueError('Unknown achievement')
+            result = conn.execute('INSERT OR IGNORE INTO user_achievements VALUES (?, ?, ?, NULL)',
+                                  (user_id, achievement_id, time.time()))
+            if result.rowcount:
+                unlocked.append(achievement_id)
+    return unlocked
+
+
+def achievements(user_id: int) -> list[dict]:
+    with _connect() as conn:
+        rows = {row['achievement_id']: row for row in conn.execute(
+            'SELECT achievement_id, unlocked_at, claimed_at FROM user_achievements WHERE user_id=?',
+            (user_id,))}
+    return [{'id': key, 'reward': reward,
+             'unlocked_at': rows[key]['unlocked_at'] if key in rows else None,
+             'claimed_at': rows[key]['claimed_at'] if key in rows else None}
+            for key, reward in ACHIEVEMENT_REWARDS.items()]
+
+
+def claim_achievement(user_id: int, achievement_id: str) -> int:
+    if achievement_id not in ACHIEVEMENT_REWARDS:
+        raise ValueError('Unknown achievement')
+    with _connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        result = conn.execute('UPDATE user_achievements SET claimed_at=? '
+                              'WHERE user_id=? AND achievement_id=? AND claimed_at IS NULL',
+                              (time.time(), user_id, achievement_id))
+        if not result.rowcount:
+            raise ValueError('Achievement unavailable')
+        reward = ACHIEVEMENT_REWARDS[achievement_id]
+        conn.execute('UPDATE users SET total_exp=total_exp+? WHERE id=?', (reward, user_id))
+    return reward
 
 
 def _password_hash(password: str) -> str:
@@ -193,12 +272,16 @@ def _password_matches(password: str, encoded: str) -> bool:
         return False
 
 
-def create_user(username: str, password: str) -> dict:
+def create_user(username: str, password: str, email: str | None = None, language: str | None = None) -> dict:
     with _connect() as conn:
         cur = conn.execute(
             'INSERT INTO users(username, password_hash, created_at) VALUES (?, ?, ?)',
             (username, _password_hash(password), time.time()),
         )
+        if email:
+            conn.execute('INSERT INTO account_email(user_id,email) VALUES(?,?)',(cur.lastrowid,email))
+        if language is not None:
+            conn.execute('INSERT INTO account_preferences VALUES(?,?)',(cur.lastrowid,language))
         return {'id': cur.lastrowid, 'username': username}
 
 
@@ -210,10 +293,15 @@ def authenticate(username: str, password: str) -> dict | None:
     return {'id': row['id'], 'username': row['username']}
 
 
-def create_session(user_id: int, days: int = 30) -> str:
+def create_session(user_id: int, days: int = 30, *, password: str | None = None) -> str:
     token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     with _connect() as conn:
+        if password is not None:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('SELECT password_hash FROM users WHERE id=?',(user_id,)).fetchone()
+            if not row or not _password_matches(password,row[0]):
+                raise ValueError('Password changed before session issuance')
         conn.execute('DELETE FROM sessions WHERE expires_at < ?', (time.time(),))
         conn.execute('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES (?, ?, ?)',
                      (token_hash, user_id, time.time() + days * 86400))
@@ -248,6 +336,132 @@ def ratings_for_users(user_ids: list[int]) -> dict[int, int]:
     return {user_id: found.get(user_id, 0) for user_id in user_ids}
 
 
+def _profile_top_wins_sort_key(win: dict) -> tuple[int, int, int]:
+    return (-int(win.get('base_score', 0)), -int(win.get('score', 0)),
+            -int(win.get('finished_at', 0)))
+
+
+def _replay_hand_stats(replay: object, seat: int, match_id: str = '',
+                       finished_at: float = 0) -> tuple[int, int, int, list[dict]]:
+    hands = 0
+    ron_wins = 0
+    tsumo_wins = 0
+    top_wins: list[dict] = []
+    if not isinstance(replay, list):
+        return hands, ron_wins, tsumo_wins, top_wins
+    for event in replay:
+        if not isinstance(event, dict) or event.get('scope') != 'all':
+            continue
+        message = event.get('message') or {}
+        if message.get('type') not in ('hand_result', 'draw_result'):
+            continue
+        hands += 1
+        for winner in message.get('winners') or []:
+            if winner.get('seat') != seat:
+                continue
+            win_type = winner.get('win_type')
+            if win_type == 'ron':
+                ron_wins += 1
+            elif win_type == 'tsumo':
+                tsumo_wins += 1
+            else:
+                continue
+            base_score = int(winner.get('final_score') or 0)
+            if base_score <= 0:
+                continue
+            multiplier = int(winner.get('payment_multiplier')
+                             or (2 if winner.get('overtime') else 3))
+            top_wins.append({
+                'match_id': match_id,
+                'finished_at': finished_at,
+                'win_type': win_type,
+                'overtime': bool(winner.get('overtime') or multiplier == 2),
+                'hand': list(winner.get('hand') or []),
+                'calls': list(winner.get('calls') or []),
+                'winning_tile': winner.get('winning_tile') or '',
+                'fans': [{
+                    'id': fan.get('id'),
+                    'name_c': fan.get('name') or '',
+                    'name_e': fan.get('name_e') or '',
+                    'value': fan.get('value') or fan.get('base_value') or 0,
+                    'base_value': fan.get('base_value') or 0,
+                    'level': fan.get('level') or 1,
+                } for fan in winner.get('fans') or []],
+                'base_score': base_score,
+                'multiplier': multiplier,
+                'score': base_score * multiplier,
+            })
+    return hands, ron_wins, tsumo_wins, top_wins
+
+
+def _merge_profile_hand_stats(conn: sqlite3.Connection, user_id: int, hands: int,
+                              ron_wins: int, tsumo_wins: int, wins: list[dict]) -> None:
+    row = conn.execute('''SELECT hands, ron_wins, tsumo_wins, top_wins_json
+                          FROM profile_hand_stats WHERE user_id = ?''', (user_id,)).fetchone()
+    existing: list[dict] = []
+    if row:
+        try:
+            parsed = json.loads(row['top_wins_json'])
+            if isinstance(parsed, list):
+                existing = parsed
+        except (TypeError, ValueError):
+            existing = []
+    merged = [*existing, *wins]
+    merged.sort(key=_profile_top_wins_sort_key)
+    payload = json.dumps(merged[:3], ensure_ascii=False)
+    if row:
+        conn.execute('''UPDATE profile_hand_stats
+                        SET hands = hands + ?, ron_wins = ron_wins + ?,
+                            tsumo_wins = tsumo_wins + ?, top_wins_json = ?
+                        WHERE user_id = ?''',
+                     (hands, ron_wins, tsumo_wins, payload, user_id))
+    else:
+        conn.execute('''INSERT INTO profile_hand_stats
+                        (user_id, hands, ron_wins, tsumo_wins, top_wins_json)
+                        VALUES (?, ?, ?, ?, ?)''',
+                     (user_id, hands, ron_wins, tsumo_wins, payload))
+
+
+def _backfill_profile_hand_stats(conn: sqlite3.Connection | None = None) -> None:
+    if conn is None:
+        with _connect() as own_conn:
+            _backfill_profile_hand_stats(own_conn)
+        return
+    users = [row['id'] for row in conn.execute('SELECT id FROM users')]
+    placeholders = ','.join('?' for _ in REAL_MODES)
+    rows = conn.execute(f'''
+        SELECT mp.user_id, mp.seat, m.id, m.finished_at, m.replay_json
+        FROM match_players mp JOIN matches m ON m.id = mp.match_id
+        WHERE m.mode IN ({placeholders})
+    ''', REAL_MODES).fetchall()
+    stats: dict[int, dict] = {}
+    for row in rows:
+        try:
+            replay = json.loads(row['replay_json'])
+        except (TypeError, ValueError):
+            continue
+        hands, ron_wins, tsumo_wins, wins = _replay_hand_stats(
+            replay, row['seat'], row['id'], row['finished_at'] or 0)
+        agg = stats.setdefault(row['user_id'], {
+            'hands': 0, 'ron_wins': 0, 'tsumo_wins': 0, 'top_wins': [],
+        })
+        agg['hands'] += hands
+        agg['ron_wins'] += ron_wins
+        agg['tsumo_wins'] += tsumo_wins
+        agg['top_wins'].extend(wins)
+    conn.execute('DELETE FROM profile_hand_stats')
+    for user_id in users:
+        agg = stats.get(user_id) or {
+            'hands': 0, 'ron_wins': 0, 'tsumo_wins': 0, 'top_wins': [],
+        }
+        top_wins = sorted(agg['top_wins'], key=_profile_top_wins_sort_key)[:3]
+        conn.execute('''INSERT INTO profile_hand_stats
+                        (user_id, hands, ron_wins, tsumo_wins, top_wins_json)
+                        VALUES (?, ?, ?, ?, ?)''',
+                     (user_id, agg['hands'], agg['ron_wins'], agg['tsumo_wins'],
+                      json.dumps(top_wins, ensure_ascii=False)))
+
+
 def save_match(match_id: str, mode: str, length: int, replay: list[dict], results: list[dict],
                players: list[dict], rating_changes: dict[int, dict] | None = None) -> bool:
     import json
@@ -256,8 +470,9 @@ def save_match(match_id: str, mode: str, length: int, replay: list[dict], result
         conn.execute('BEGIN IMMEDIATE')
         if conn.execute('SELECT 1 FROM matches WHERE id=?', (match_id,)).fetchone():
             return False
+        now = time.time()
         conn.execute('INSERT INTO matches VALUES (?, ?, ?, ?, ?, ?, ?)',
-                     (match_id, mode, length, time.time(), time.time(), json.dumps(replay), json.dumps(results)))
+                     (match_id, mode, length, now, now, json.dumps(replay), json.dumps(results)))
         conn.executemany(
             '''INSERT INTO match_players(match_id, user_id, seat, score, rank,
                rating_before_tenths, rating_delta_tenths, rating_after_tenths)
@@ -268,6 +483,15 @@ def save_match(match_id: str, mode: str, length: int, replay: list[dict], result
               rating_changes[p['user_id']]['after_tenths'] if p['user_id'] in rating_changes else None)
              for p in players],
         )
+        if mode in REAL_MODES:
+            for p in players:
+                user_id = p.get('user_id')
+                seat = p.get('seat')
+                if user_id is None or seat is None:
+                    continue
+                hands, ron_wins, tsumo_wins, wins = _replay_hand_stats(
+                    replay, int(seat), match_id, now)
+                _merge_profile_hand_stats(conn, int(user_id), hands, ron_wins, tsumo_wins, wins)
         for user_id, change in rating_changes.items():
             updated = conn.execute('UPDATE users SET rating_tenths=? WHERE id=? AND rating_tenths=?',
                                    (change['after_tenths'], user_id, change['before_tenths']))
@@ -277,29 +501,55 @@ def save_match(match_id: str, mode: str, length: int, replay: list[dict], result
 
 
 def profile(user_id: int) -> dict:
+    import json
+
     with _connect() as conn:
         user = conn.execute('SELECT total_exp, rating_tenths FROM users WHERE id=?', (user_id,)).fetchone()
         exp = user['total_exp']
-        rows = conn.execute('''
-            SELECT mp.score, mp.rank, mp.rating_delta_tenths, m.id, m.mode, m.length, m.finished_at
+        placeholders = ','.join('?' for _ in REAL_MODES)
+        rows = conn.execute(f'''
+            SELECT mp.score, mp.rank, mp.rating_delta_tenths, mp.seat,
+                   m.id, m.mode, m.length, m.finished_at
             FROM match_players mp JOIN matches m ON m.id = mp.match_id
-            WHERE mp.user_id = ? AND m.mode = 'matchmaking' ORDER BY m.finished_at DESC
-        ''', (user_id,)).fetchall()
-        test_games = conn.execute('''
-            SELECT COUNT(*) FROM match_players mp JOIN matches m ON m.id = mp.match_id
-            WHERE mp.user_id = ? AND m.mode IN ('test', 'room', 'test_room')
-        ''', (user_id,)).fetchone()[0]
+            WHERE mp.user_id = ? AND m.mode IN ({placeholders})
+            ORDER BY m.finished_at DESC
+        ''', (user_id, *REAL_MODES)).fetchall()
+        stat = conn.execute('''SELECT hands, ron_wins, tsumo_wins, top_wins_json
+                               FROM profile_hand_stats WHERE user_id = ?''',
+                            (user_id,)).fetchone()
+
     ranked_games = len(rows)
-    games = ranked_games + test_games
     wins = sum(1 for r in rows if r['rank'] == 1 and sum(1 for x in rows if x['id'] == r['id'] and x['rank'] == 1) == 1)
     draws = sum(1 for r in rows if r['rank'] == 1 and sum(1 for x in rows if x['id'] == r['id'] and x['rank'] == 1) > 1)
+
+    hands = int(stat['hands']) if stat else 0
+    ron_wins = int(stat['ron_wins']) if stat else 0
+    tsumo_wins = int(stat['tsumo_wins']) if stat else 0
+    top_wins: list[dict] = []
+    if stat:
+        try:
+            parsed = json.loads(stat['top_wins_json'])
+            if isinstance(parsed, list):
+                top_wins = parsed
+        except (TypeError, ValueError):
+            top_wins = []
+    top_wins.sort(key=_profile_top_wins_sort_key)
+    recent = [{key: row[key] for key in
+               ('score', 'rank', 'rating_delta_tenths', 'id', 'mode', 'length', 'finished_at')}
+              for row in rows[:20]]
+
     return {
         **level_progress(exp),
         'rating': user['rating_tenths'] / 10,
-        'games': games, 'wins': wins, 'draws': draws, 'losses': ranked_games - wins - draws,
+        'games': ranked_games, 'wins': wins, 'draws': draws, 'losses': ranked_games - wins - draws,
         'win_rate': round(wins / ranked_games, 4) if ranked_games else 0,
         'average_score': round(sum(r['score'] for r in rows) / ranked_games, 2) if ranked_games else 0,
-        'recent': [dict(r) for r in rows[:20]],
+        'hands': hands,
+        'rounds': round(hands / 4, 2),
+        'ron_wins': ron_wins,
+        'tsumo_wins': tsumo_wins,
+        'top_wins': top_wins[:3],
+        'recent': recent,
     }
 
 

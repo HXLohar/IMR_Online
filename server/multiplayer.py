@@ -11,16 +11,29 @@ from typing import Awaitable, Callable
 
 from bots.auto_call_bot import AutoCallBot
 from bots.efficiency_bot import EfficiencyBot
-from db import award_win, profile, ratings_for_users, save_match
+from db import award_win, profile, ratings_for_users, save_match, unlock_achievements
 from fairness import begin_match, finish_match, wall_hash, wall_order
 from game.fsm import GameState, FSMState
 from game.player_state import PlayerState
+from game.sample_games import SAMPLE_GAMES
 from game.tiles import tile_to_str
 from rating import hand_items, match_ratings
 
 SendUser = Callable[[int, dict], Awaitable[None]]
 BroadcastUsers = Callable[[list[int], dict], Awaitable[None]]
 TEST_ROOM_ID = '63549000'
+
+
+class _ForcedDiscardBot(EfficiencyBot):
+    def __init__(self, tile: str):
+        self.tile = tile
+        self.pending = True
+
+    def decide_turn(self, view: dict) -> dict:
+        if self.pending and self.tile in view.get('hand', []):
+            self.pending = False
+            return {'type': 'discard', 'action': 'discard', 'tile': self.tile, 'face_down': False}
+        return super().decide_turn(view)
 
 
 @dataclass
@@ -47,6 +60,7 @@ class Room:
     length: int = 1
     visibility: str = 'private'
     code: str | None = None
+    no_elimination: bool = False
     overtime: bool = True
     seats: list[Seat] = field(default_factory=lambda: [Seat() for _ in range(4)])
 
@@ -60,14 +74,15 @@ class Room:
     def view(self) -> dict:
         return {'id': self.id, 'owner_id': self.owner_id, 'owner_name': self.owner_name,
                 'length': self.length, 'visibility': self.visibility, 'code': self.code,
-                'overtime': self.overtime,
+                'no_elimination': self.no_elimination, 'overtime': self.overtime,
                 'seats': [s.payload(i) for i, s in enumerate(self.seats)]}
 
 
 class Match:
     def __init__(self, match_id: str, mode: str, length: int, seats: list[Seat], send_user: SendUser,
                  broadcast_users: BroadcastUsers, finished_fn: Callable[[str, list[int]], Awaitable[None]] | None = None,
-                 overtime: bool = True):
+                 no_elimination: bool = False, return_room: Room | None = None,
+                 sample_id: str | None = None, overtime: bool = True):
         self.id = match_id
         self.mode = mode
         self.length = length
@@ -75,6 +90,9 @@ class Match:
         self.send_user = send_user
         self.broadcast_users = broadcast_users
         self.finished_fn = finished_fn
+        self.no_elimination = no_elimination if mode == 'room' else False
+        self.return_room = return_room
+        self.sample_id = sample_id
         self.overtime_enabled = overtime
         self.rating_start: dict[int, int] = {}
         self.rating_items: dict[int, list[dict]] = {seat: [] for seat in range(4)}
@@ -83,6 +101,8 @@ class Match:
         self.fairness: dict | None = None
         self.replay: list[dict] = []
         self.finished = False
+        self._continue_hand = asyncio.Event()
+        self._advance_task: asyncio.Task | None = None
         self.offline_since: dict[int, float] = {}
         self.offline_used: dict[int, float] = {}
         self.takeover: set[int] = set()
@@ -98,10 +118,11 @@ class Match:
                 p.bot = DiscardOnlyBot()
             else:
                 p.bot = EfficiencyBot()
+            p.score = 10_000
             players.append(p)
         self.game = GameState(players, self._send_seat, self._broadcast,
                               hand_complete_fn=self._hand_complete, timeout_fn=self._game_timeout,
-                              overtime_enabled=overtime)
+                              achievement_fn=self._achievement_unlocked, overtime_enabled=overtime)
         self.game.time_cards_remaining = [{1: 2, 4: 3, 8: 4}.get(length, 2)] * len(seats)
 
     def user_ids(self) -> list[int]:
@@ -135,14 +156,32 @@ class Match:
             if self.hand_no:
                 return
             self.hand_no = 1
+            if self.mode == 'sample':
+                if self.sample_id not in SAMPLE_GAMES:
+                    raise ValueError('Unknown sample game')
+                setup = SAMPLE_GAMES[self.sample_id]
+                self.game.dealer = int(setup['dealer'])
+                if self.sample_id == 'quad_last_tile':
+                    self.game.players[2].bot = _ForcedDiscardBot('G')
+                await self._broadcast({
+                    'type': 'match_started', 'match_id': self.id, 'length': 1, 'mode': 'sample',
+                    'overtime': self.overtime_enabled,
+                    'fairness': None, 'dealer': self.game.dealer,
+                    'players': [{**slot.payload(i), 'score': self.game.players[i].score}
+                                for i, slot in enumerate(self.seats)],
+                })
+                await self.game.start_sample(self.sample_id)
+                return
             if self.mode == 'matchmaking':
-                ratings = ratings_for_users(self.user_ids())
-                self.rating_start = {seat: ratings.get(slot.user_id, 0) for seat, slot in enumerate(self.seats)}
+                user_ratings = ratings_for_users(self.user_ids())
+                self.rating_start = {seat: user_ratings.get(slot.user_id, 0)
+                                     for seat, slot in enumerate(self.seats)}
             self._server_key, self.fairness = begin_match(self.id, [slot.payload(i) for i, slot in enumerate(self.seats)])
             self._prepare_wall()
             await self._broadcast({'type': 'match_started', 'match_id': self.id, 'length': self.length, 'mode': self.mode,
                                    'fairness': self.fairness, 'overtime': self.overtime_enabled,
-                                   'players': [slot.payload(i) for i, slot in enumerate(self.seats)]})
+                                   'players': [{**slot.payload(i), 'score': self.game.players[i].score}
+                                               for i, slot in enumerate(self.seats)]})
             await self.game.start()
 
     def _prepare_wall(self) -> None:
@@ -160,34 +199,33 @@ class Match:
         if self.mode == 'matchmaking' and result.get('type') in ('hand_result', 'draw_result'):
             for seat, items in hand_items(result, self.rating_start).items():
                 self.rating_items[seat].extend(items)
-        if self.mode in ('matchmaking', 'room', 'test_room') and result.get('type') == 'hand_result':
+        if (self.mode in ('matchmaking', 'room', 'test_room')
+                and result.get('type') == 'hand_result'):
             for winner in result['winners']:
                 seat = winner['seat']
                 user_id = self.seats[seat].user_id
-                if user_id is not None:
-                    earned = award_win(self.id, self.hand_no, user_id, winner)
-                    if earned:
-                        await self._send_seat(seat, {'type': 'progression_award',
-                                                     'earned': earned, 'profile': profile(user_id)})
-        if self.hand_no < self.length:
-            pause = max(0.0, float(os.getenv('IMR_HAND_PAUSE_SECONDS', '8')))
+                if user_id is None:
+                    continue
+                award = award_win(self.id, self.hand_no, user_id, winner, include_sources=True)
+                earned = int(award['earned'])
+                if earned:
+                    await self._send_seat(seat, {'type': 'progression_award', 'earned': earned,
+                                                 'sources': award['sources'],
+                                                 'profile': profile(user_id)})
+                fan_ids = {fan['id'] for fan in winner['fans']}
+                achievements = []
+                if winner['cumulative_mangan']:
+                    achievements.append('cumulative_mangan')
+                if {407, 409} <= fan_ids:
+                    achievements.append('double_joy')
+                await self._achievement_unlocked(seat, achievements)
+        bankrupt = not self.no_elimination and any(player.score < 0 for player in self.game.players)
+        if self.hand_no < self.length and not bankrupt:
+            pause = max(0.0, float(os.getenv('IMR_HAND_PAUSE_SECONDS', '5')))
             if pause:
-                await asyncio.sleep(pause)
-            self.hand_no += 1
-            if self.length in (4, 8) and self.hand_no in (3, 5, 7):
-                for seat in range(len(self.seats)):
-                    self.game.time_cards_remaining[seat] += 1
-                    await self.game.send(seat, {
-                        'type': 'time_cards_updated',
-                        'cards_remaining': self.game.time_cards_remaining[seat],
-                    })
-            self.game.dealer = (self.game.dealer + 1) % 4
-            self._prepare_wall()
-            self.game.state = FSMState.WAITING
-            await self._broadcast({'type': 'next_hand', 'hand': self.hand_no, 'total_hands': self.length,
-                                   'fairness': self.fairness,
-                                   'dealer': self.game.dealer})
-            await self.game._deal()
+                self._advance_task = asyncio.create_task(self._advance_after_pause(pause))
+            else:
+                await self._advance_hand()
             return
 
         self.finished = True
@@ -204,17 +242,57 @@ class Match:
                           if self.mode == 'matchmaking' else {})
         rating_changes = {slot.user_id: rating_by_seat[seat] for seat, slot in enumerate(self.seats)
                           if slot.user_id is not None and seat in rating_by_seat}
-        saved = save_match(self.id, self.mode, self.length, self.replay, results, players, rating_changes)
-        finish_match(self.id)
+        saved = False
+        if self.mode != 'sample':
+            saved = save_match(self.id, self.mode, self.length, self.replay, results, players, rating_changes)
+            finish_match(self.id)
         if saved:
             for seat, change in rating_by_seat.items():
                 user_id = self.seats[seat].user_id
                 if user_id is not None:
                     await self.send_user(user_id, {'type': 'rating_result', 'match_id': self.id, **change})
-        await self._broadcast({'type': 'match_finished', 'match_id': self.id, 'results': results,
-                               'formal': self.mode == 'matchmaking'})
         if self.finished_fn:
             await self.finished_fn(self.id, self.user_ids())
+        await self._broadcast({'type': 'match_finished', 'match_id': self.id, 'results': results,
+                               'formal': self.mode == 'matchmaking',
+                               'ended_early': bankrupt and self.hand_no < self.length})
+
+    async def _advance_after_pause(self, pause: float) -> None:
+        try:
+            await asyncio.wait_for(self._continue_hand.wait(), pause)
+        except asyncio.TimeoutError:
+            pass
+        async with self._lock:
+            if not self.finished:
+                await self._advance_hand()
+
+    async def _advance_hand(self) -> None:
+        self._continue_hand.clear()
+        self.hand_no += 1
+        if self.length in (4, 8) and self.hand_no in (3, 5, 7):
+            for seat in range(len(self.seats)):
+                self.game.time_cards_remaining[seat] += 1
+                await self.game.send(seat, {
+                    'type': 'time_cards_updated',
+                    'cards_remaining': self.game.time_cards_remaining[seat],
+                })
+        self.game.dealer = (self.game.dealer + 1) % 4
+        self._prepare_wall()
+        self.game.state = FSMState.WAITING
+        await self._broadcast({'type': 'next_hand', 'hand': self.hand_no, 'total_hands': self.length,
+                               'fairness': self.fairness,
+                               'dealer': self.game.dealer})
+        await self.game._deal()
+
+    async def _achievement_unlocked(self, seat: int, achievement_ids: list[str]) -> None:
+        if self.mode not in ('matchmaking', 'room', 'test_room') or not achievement_ids:
+            return
+        user_id = self.seats[seat].user_id
+        if user_id is None:
+            return
+        unlocked = unlock_achievements(user_id, achievement_ids)
+        if unlocked:
+            await self._send_seat(seat, {'type': 'achievements_unlocked', 'ids': unlocked})
 
     async def action(self, user_id: int, action: dict) -> None:
         seat = next((i for i, slot in enumerate(self.seats) if slot.user_id == user_id), None)
@@ -228,6 +306,11 @@ class Match:
                 await self.send_user(user_id, {'type': 'error', 'message': 'Expired turn'})
                 return
             await self.game.handle_player_action(seat, action)
+
+    def continue_hand(self, user_id: int, hand_no: int) -> None:
+        is_player = any(slot.user_id == user_id for slot in self.seats)
+        if hand_no == self.hand_no and self.hand_no < self.length and is_player:
+            self._continue_hand.set()
 
     async def claim(self, user_id: int, action: dict) -> None:
         seat = next((i for i, slot in enumerate(self.seats) if slot.user_id == user_id), None)
@@ -431,10 +514,29 @@ class Lobby:
         await match.start()
         return match
 
+    async def start_sample(self, user_id: int, username: str, sample_id: str) -> Match:
+        if sample_id not in SAMPLE_GAMES:
+            raise ValueError('Unknown sample game')
+        if user_id in self.user_room or user_id in self.user_match or self.queued_length(user_id):
+            raise ValueError('Already in a room')
+        seats = [
+            Seat(user_id, username),
+            Seat(username='Bot_A', bot='efficiency'),
+            Seat(username='Bot_B', bot='efficiency'),
+            Seat(username='Bot_C', bot='efficiency'),
+        ]
+        seats[0].connected = user_id in self.connected_users
+        match = self._make_match('sample', 1, seats, sample_id=sample_id, overtime=False)
+        self.matches[match.id] = match
+        self.user_match[user_id] = match.id
+        await match.start()
+        return match
+
     async def start_test_room(self, room: Room) -> Match | None:
         if room.id != TEST_ROOM_ID or any(slot.user_id is None and not slot.is_bot for slot in room.seats):
             return None
-        match = self._make_match('test_room', room.length, room.seats, room.overtime)
+        match = self._make_match('test_room', room.length, room.seats, room.no_elimination,
+                                 overtime=room.overtime)
         self.rooms.pop(room.id, None)
         for uid in room.users():
             self.user_room.pop(uid, None)
@@ -461,11 +563,13 @@ class Lobby:
         return room
 
     async def set_config(self, user_id: int, length: int, bots: dict[str, str | None],
-                         overtime: bool | None = None) -> Room:
+                         no_elimination: bool | None = None, overtime: bool | None = None) -> Room:
         room = self._owned_room(user_id)
         if room.length not in (1, 4, 8) or length not in (1, 4, 8):
             raise ValueError('Invalid length')
         room.length = length
+        if no_elimination is not None:
+            room.no_elimination = no_elimination
         if overtime is not None:
             room.overtime = overtime
         for key, bot in bots.items():
@@ -511,7 +615,8 @@ class Lobby:
         room = self._owned_room(user_id)
         if any(slot.user_id is None and not slot.is_bot for slot in room.seats):
             raise ValueError('Fill every seat before starting')
-        match = self._make_match('room', room.length, room.seats, room.overtime)
+        match = self._make_match('room', room.length, room.seats, room.no_elimination,
+                                 return_room=room, overtime=room.overtime)
         del self.rooms[room.id]
         for uid in room.users():
             self.user_room.pop(uid, None)
@@ -542,8 +647,11 @@ class Lobby:
         await self.notify_lobby()
         return match
 
-    def _make_match(self, mode: str, length: int, seats: list[Seat], overtime: bool = True) -> Match:
-        return Match(uuid.uuid4().hex, mode, length, seats, self.send_user, self.broadcast_users, self._match_finished, overtime)
+    def _make_match(self, mode: str, length: int, seats: list[Seat], no_elimination: bool = False,
+                    return_room: Room | None = None, sample_id: str | None = None,
+                    overtime: bool = True) -> Match:
+        return Match(uuid.uuid4().hex, mode, length, seats, self.send_user, self.broadcast_users,
+                     self._match_finished, no_elimination, return_room, sample_id, overtime)
 
     async def _match_finished(self, match_id: str, user_ids: list[int]) -> None:
         match = self.matches.pop(match_id, None)
@@ -552,6 +660,19 @@ class Lobby:
                 self.user_match.pop(uid, None)
         if match and match.mode == 'matchmaking':
             await self.notify_lobby()
+        room = match.return_room if match and match.mode == 'room' else None
+        if room is not None:
+            self.rooms[room.id] = room
+            for seat in room.seats:
+                seat.connected = seat.is_bot or seat.user_id in self.connected_users
+                if seat.user_id is not None:
+                    self.user_room[seat.user_id] = room.id
+
+    async def return_to_room(self, user_id: int) -> None:
+        room = self.room_for(user_id)
+        if room is None:
+            raise ValueError('No room to return to')
+        await self.send_user(user_id, {'type': 'room_state', 'room': room.view()})
 
     def _owned_room(self, user_id: int) -> Room:
         room_id = self.user_room.get(user_id)

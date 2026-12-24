@@ -17,6 +17,7 @@ class ProtocolMessage(BaseModel):
 
 MatchLength = Literal[1, 4, 8]
 BotType = Literal['efficiency', 'auto_call', 'discard_only']
+SampleGameId = Literal['double_ron', 'quad_last_tile', 'pass_tenpai_closed', 'pass_tenpai_open']
 
 
 class DiscardMsg(ProtocolMessage):
@@ -62,6 +63,7 @@ class SetRoomConfigMsg(ProtocolMessage):
     type: Literal['set_room_config'] = 'set_room_config'
     length: MatchLength = 1
     bots: dict[str, BotType | None] = Field(default_factory=dict)
+    no_elimination: bool | None = None
     overtime: bool | None = None
 
 
@@ -84,8 +86,22 @@ class PracticeStartMsg(ProtocolMessage):
     overtime: bool = True
 
 
+class SampleStartMsg(ProtocolMessage):
+    type: Literal['sample_start'] = 'sample_start'
+    sample_id: SampleGameId
+
+
 class LeaveRoomMsg(ProtocolMessage):
     type: Literal['leave_room'] = 'leave_room'
+
+
+class ReturnRoomMsg(ProtocolMessage):
+    type: Literal['return_room'] = 'return_room'
+
+
+class ContinueHandMsg(ProtocolMessage):
+    type: Literal['continue_hand'] = 'continue_hand'
+    hand: int
 
 
 class ResumeMsg(ProtocolMessage):
@@ -96,7 +112,8 @@ ClientMessage = Annotated[
     Union[
         DiscardMsg, ClaimMsg, SelfActionMsg,
         CreateRoomMsg, JoinRoomMsg, SetRoomConfigMsg, StartRoomMsg,
-        QueueJoinMsg, QueueLeaveMsg, PracticeStartMsg, LeaveRoomMsg, ResumeMsg,
+        QueueJoinMsg, QueueLeaveMsg, PracticeStartMsg, SampleStartMsg, LeaveRoomMsg, ReturnRoomMsg,
+        ContinueHandMsg, ResumeMsg,
     ],
     Field(discriminator='type'),
 ]

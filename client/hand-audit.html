@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>和牌計分檢查 | IMR Online</title>
+  <link rel="stylesheet" href="/src/hand-audit.css" />
+</head>
+<body>
+  <main>
+    <header><a href="/">IMR ONLINE</a><span>本機和牌計分檢查</span></header>
+    <h1>和牌查看器</h1>
+    <p>選擇產生器輸出的 JSON。牌例與人工標記只在這個瀏覽器處理。</p>
+    <div class="toolbar">
+      <label>牌例 JSON <input id="dataset-file" type="file" accept=".json,application/json" /></label>
+      <button id="export-reviews" type="button" disabled>匯出檢查紀錄</button>
+      <label>匯入檢查紀錄 <input id="reviews-file" type="file" accept=".json,application/json" disabled /></label>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+    <section id="workspace" hidden>
+      <p id="dataset-summary"></p>
+      <p id="sampling-summary"></p>
+      <p id="target-summary"></p>
+      <div class="filters">
+        <label id="target-filter" hidden>主體番種 <select id="target"><option value="">全部</option></select></label>
+        <label>番種 <select id="fan"><option value="">全部</option></select></label>
+        <label>槓數 <select id="kong"><option value="">全部</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+        <label>刻數（不含槓） <select id="triplet"><option value="">全部</option><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+        <label>門前清 <select id="concealed"><option value="">全部</option><option value="yes">是</option><option value="no">否</option></select></label>
+        <label>和牌方式 <select id="win"><option value="">全部</option><option value="ron">點和</option><option value="self">自摸</option></select></label>
+        <label>滿貫類型 <select id="limit"><option value="">全部</option><option value="any">任意滿貫</option><option value="standard">標準滿貫</option><option value="cumulative">累積滿貫</option><option value="none">非滿貫</option></select></label>
+        <label>起和門檻 <select id="eligible"><option value="">全部</option><option value="yes">達標</option><option value="no">未達標</option></select></label>
+        <label>人工檢查 <select id="review"><option value="">全部</option><option value="unmarked">未標記</option><option value="correct">正確</option><option value="problem">有問題</option></select></label>
+        <label>最低分 <input id="min-score" type="number" min="0" step="1" /></label>
+        <label>最高分 <input id="max-score" type="number" min="0" step="1" /></label>
+        <label>編號／牌例 <input id="search" type="search" /></label>
+      </div>
+      <div class="pager"><strong id="match-count"></strong><button id="prev" type="button">上一頁</button><span id="page-label"></span><button id="next" type="button">下一頁</button></div>
+      <section id="results" aria-live="polite"></section>
+      <div class="pager"><button id="prev-bottom" type="button">上一頁</button><span id="page-label-bottom"></span><button id="next-bottom" type="button">下一頁</button></div>
+    </section>
+  </main>
+  <script type="module" src="/src/hand-audit.ts"></script>
+</body>
+</html>

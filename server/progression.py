@@ -9,6 +9,12 @@ from pathlib import Path
 FAN_THRESHOLDS = (50, 200, 400, 800, 1200, 2000, 4000, 6000)
 FIRST_FAN_MULTIPLIERS = (3, 4, 5, 6, 8, 10, 12, 15)
 DAILY_WIN_BONUSES = (1200, 800, 500)
+ACHIEVEMENT_REWARDS = {
+    'sharp_instinct': 20_000,
+    'phoenix_escape': 100_000,
+    'cumulative_mangan': 15_000,
+    'double_joy': 15_000,
+}
 LEVEL_COSTS = tuple(json.loads((Path(__file__).parent / 'scoring' / 'data' / 'level_exp.json').read_text(encoding='utf-8')))
 LEVEL_TOTALS = (0, *accumulate(LEVEL_COSTS))
 

@@ -1,4 +1,4 @@
-﻿"""
+"""
 Fan (番) Scoring System for IMR Mahjong Calculator
 Handles fan detection and scoring based on hand explanations.
 """
@@ -30,6 +30,7 @@ class Fan:
     desc_c: str  # Chinese description
     hand_format: str  # Valid hand formats (e.g., "TTTTp", "seven_pairs", "SSSSp, TTTTp")
     overrides: List[int] = field(default_factory=list)  # List of fan IDs this fan directly overrides
+    examples: str = ''  # Example hand notation (see scoring.parsing.parse_hand)
 
 
 @dataclass
@@ -47,6 +48,8 @@ class ScoringResult:
     achieved_fans: List[AchievedFan]
     total_score: int
     is_excellence: bool  # True if any excellence fan was achieved
+    detected_fans: List[Fan] = field(default_factory=list)
+    after_override_fans: List[Fan] = field(default_factory=list)
 
 
 # =============================================================================
@@ -89,7 +92,8 @@ def load_fans_from_csv(filepath: str = None) -> Dict[int, Fan]:
                             desc_e=row.get('desc_e', ''),
                             desc_c=row.get('desc_c', ''),
                             hand_format=row.get('hand_format', ''),
-                            overrides=overrides
+                            overrides=overrides,
+                            examples=row.get('examples', ''),
                         )
                         fans[fan.id] = fan
                     except (ValueError, KeyError):
@@ -1471,6 +1475,20 @@ def check_265_mixed_three_consecutive_triplets(explanation: HandExplanation) -> 
     return False
 
 
+def check_266_minor_four_consecutive_triplets(explanation: HandExplanation) -> bool:
+    """Three consecutive triplets of one suit with the adjacent pair."""
+    if not explanation.pair:
+        return False
+    pair = explanation.pair[0]
+    if pair.is_honor():
+        return False
+    values = sorted(t.tiles[0].value for t in get_triplets_and_quads(explanation)
+                    if t.tiles[0].tile_type == pair.tile_type)
+    return any(values[i:i + 3] == list(range(values[i], values[i] + 3))
+               and pair.value in (values[i] - 1, values[i] + 3)
+               for i in range(len(values) - 2))
+
+
 # =============================================================================
 # FAN DETECTION FUNCTIONS - STRAIGHT PATTERNS (301-309)
 # =============================================================================
@@ -1976,6 +1994,7 @@ FAN_CHECKERS = {
     263: check_263_minor_triple_triplets,
     264: check_264_three_consecutive_triplets,
     265: check_265_mixed_three_consecutive_triplets,
+    266: check_266_minor_four_consecutive_triplets,
 
     # Straight Patterns (301-309)
     301: check_301_mixed_dragon_party,
@@ -2073,17 +2092,23 @@ def calculate_score(explanation: HandExplanation, fans: Dict[int, Fan] = None) -
     all_overrides = compute_recursive_overrides(fans)
 
     # Detect all applicable fans
-    achieved = detect_fans(explanation, fans)
+    detected = detect_fans(explanation, fans)
 
     # Apply explicit override rules
-    achieved = apply_overrides(achieved, all_overrides)
+    after_override = apply_overrides(detected, all_overrides)
+    achieved = after_override.copy()
+    trace = {
+        'detected_fans': [fan for _, fan in detected],
+        'after_override_fans': [fan for _, fan in after_override],
+    }
 
     if not achieved:
         return ScoringResult(
             explanation=explanation,
             achieved_fans=[],
             total_score=0,
-            is_excellence=False
+            is_excellence=False,
+            **trace,
         )
 
     # Check for excellence fans
@@ -2117,7 +2142,8 @@ def calculate_score(explanation: HandExplanation, fans: Dict[int, Fan] = None) -
             explanation=explanation,
             achieved_fans=achieved_results,
             total_score=total,
-            is_excellence=True
+            is_excellence=True,
+            **trace,
         )
     else:
         # Case 2: No Excellence Fan
@@ -2141,5 +2167,6 @@ def calculate_score(explanation: HandExplanation, fans: Dict[int, Fan] = None) -
             explanation=explanation,
             achieved_fans=achieved_results,
             total_score=total,
-            is_excellence=False
+            is_excellence=False,
+            **trace,
         )

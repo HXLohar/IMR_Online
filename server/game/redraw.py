@@ -10,8 +10,9 @@ A player may redraw on a just-drawn tile if ANY of these conditions hold:
      - Honor tile: ≥ 1 time in their own river.
      - Non-honor tile: ≥ 2 times in their own river.
 
-  3. The drawn tile is the same as the LAST tile in the player's own river
-     (face-up discard only; tiles claimed by triplet/straight calls don't count as "in river").
+  3. The drawn tile is the same as the LAST tile in the player's visible river
+     (face-up discards only; tiles claimed by triplet/straight calls are no
+     longer in the river and must not count as the last river tile).
 """
 from __future__ import annotations
 from collections import Counter
@@ -21,7 +22,7 @@ from game.tiles import Tile
 
 def is_redraw_eligible(
     drawn_tile: Tile,
-    own_river: list[Tile],          # tiles this player has discarded (face-up only)
+    own_river: list[Tile],          # face-up discards still in the river (claimed/face-down excluded)
     all_visible_tiles: list[Tile],  # ALL tiles visible on the table (rivers + open calls)
 ) -> bool:
     """

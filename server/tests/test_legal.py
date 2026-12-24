@@ -271,3 +271,11 @@ class TestRedraw:
             own_river=[T('3c'), T('1c')],   # last is 1c, not 3c
             all_visible_tiles=[T('3c'), T('1c')],
         )
+
+    def test_called_last_discard_not_counted_as_river(self):
+        # The 1b was called, so the visible river's last tile is White Dragon.
+        assert not is_redraw_eligible(
+            drawn_tile=T('1b'),
+            own_river=[T('Wh')],
+            all_visible_tiles=[T('Wh'), T('1b')],  # the called 1b is visible in the call
+        )

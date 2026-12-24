@@ -15,12 +15,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from copy import copy
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Callable, Awaitable
 
-from game.tiles import Tile, tile_to_str
+from game.tiles import Tile, tile_from_str, tile_to_str
 from game.wall import Wall
+from game.sample_games import SAMPLE_GAMES, build_sample_wall
 from game.player_state import PlayerState
 from game.legal import (
     can_straight_call, can_triplet_call, can_direct_quad_call,
@@ -29,9 +31,10 @@ from game.legal import (
     can_add_straight_triplet_call, can_add_pass, legal_claims,
 )
 from game.redraw import is_redraw_eligible
-from game.settle import settle_wins, settle_exhaustive_draw
+from game.settle import settle_wins, settle_exhaustive_draw, meets_threshold
 from scoring.parsing import Call, CallType
-from scoring.api import WinFlags, waits
+from scoring.api import WinFlags, ScoringResult, waits, score_hand
+from progression import fan_level
 
 STRAIGHT_CALL = 'straight_call'
 
@@ -296,6 +299,111 @@ class GameState:
         """Transition WAITING → DEALING → PLAYER_TURN."""
         await self._deal()
 
+    async def start_sample(self, sample_id: str) -> None:
+        """Start one curated board without dealing or writing any account data."""
+        setup = SAMPLE_GAMES[sample_id]
+        self._cancel_timeout()
+        self.state = FSMState.DEALING
+        self.dealer = int(setup['dealer'])
+        self.wall = build_sample_wall(sample_id, setup)
+        self._draw_count = int(setup.get('draw_count', 0))
+        self._opening_wait = {}
+        self._pending_discard = None
+        self._pending_from_seat = 0
+        self._claims = {}
+        self._claims_received = 0
+        self._claim_options = {}
+        self._no_claim_next_seat = None
+        self._no_claim_quad_draw_seat = None
+        self._pending_robbing_quad = False
+        self._pending_upgraded_quad = None
+        self._called_river_tiles = {}
+        self.overtime_active = False
+        self.active_seats = set(range(self.num_players))
+        self._overtime_result = None
+        self.turn_id = 0
+        self.window_id = 0
+
+        raw_calls = setup.get('calls', {})
+        raw_rivers = setup.get('rivers', {})
+        declared_waits = setup.get('declared_waits', {})
+        for seat, player in enumerate(self.players):
+            player.reset_for_new_hand()
+            player.hand = [tile_from_str(tile) for tile in setup['hands'][seat]]
+            player.pass_count = int(setup.get('pass_counts', {}).get(seat, 0))
+            player.straight_triplet_count = int(setup.get('straight_triplet_counts', {}).get(seat, 0))
+            player.declared_waits = [tile_from_str(tile) for tile in declared_waits.get(seat, [])]
+            player.has_declared_wait = bool(player.declared_waits)
+            for river in raw_rivers.get(seat, []):
+                player.river.append(tile_from_str(river['tile']))
+                player.river_face_down.append(bool(river.get('face_down')))
+            for call in raw_calls.get(seat, []):
+                call_type = CallType.STRAIGHT if call['type'] == STRAIGHT_CALL else CallType.QUAD
+                player.calls.append(Call(call_type, [tile_from_str(tile) for tile in call['tiles']]))
+            if seat != self.dealer:
+                self._opening_wait[seat] = bool(waits(player.hand, player.calls))
+
+        await self.broadcast({
+            'type': 'game_start', 'dealer': self.dealer, 'wall_count': self.wall.remaining(),
+        })
+        for player in self.players:
+            await self.send(player.seat, {
+                'type': 'game_start', 'dealer': self.dealer, 'your_seat': player.seat,
+                'your_hand': [tile_to_str(tile) for tile in player.hand],
+                'wall_count': self.wall.remaining(),
+            })
+
+        await self.broadcast({
+            'type': 'sample_state',
+            'wall_count': self.wall.remaining(),
+            'calls': {
+                str(seat): [{**call, 'claimed_tile': call.get('claimed_tile')} for call in calls]
+                for seat, calls in raw_calls.items()
+            },
+            'rivers': {
+                str(seat): [None if river.get('face_down') else river['tile'] for river in rivers]
+                for seat, rivers in raw_rivers.items()
+            },
+            'hand_counts': {str(player.seat): len(player.hand) for player in self.players},
+            'pass_counts': {str(player.seat): player.pass_count for player in self.players},
+            'straight_triplet_counts': {
+                str(player.seat): player.straight_triplet_count for player in self.players
+            },
+            'declared_wait_seats': [player.seat for player in self.players if player.has_declared_wait],
+        })
+
+        turn = setup.get('turn', 'normal')
+        seat = int(setup.get('turn_seat', self.dealer))
+        if turn == 'normal':
+            await self._begin_player_turn(seat)
+            return
+
+        self.state = FSMState.PLAYER_TURN
+        self.current_seat = seat
+        player = self.players[seat]
+        drawn_tile = player.hand[-1]
+        player.has_drawn = True
+        player.clear_missed_ron()
+        self._turn_flags = WinFlags(self_drawn=True, last_tile=True)
+        self._open_turn_clock()
+        await self.broadcast({'type': 'tile_drawn', 'seat': seat, 'wall_count': self.wall.remaining(),
+                              'hand_count': len(player.hand)})
+        await self.send(seat, {
+            'type': 'your_turn',
+            'drawn': tile_to_str(drawn_tile),
+            'your_hand': [tile_to_str(tile) for tile in player.hand],
+            'options': self._compute_turn_options(player, drawn_tile),
+            'win_score': self._win_preview_score(seat, drawn_tile) if 'tsumo' in self._compute_turn_options(player, drawn_tile) else None,
+            'quad_options': self._compute_turn_quad_options(player, drawn_tile),
+            'wait_options': self._wait_options(player),
+            'tenpai_details': self._tenpai_details(player),
+            'redraw_eligible': False,
+            'pass_count': player.pass_count,
+            'straight_triplet_count': player.straight_triplet_count,
+            'turn_id': self.turn_id,
+            'deadline_at_ms': int(self.turn_deadline_at * 1000),
+        })
+
     async def handle_player_action(self, seat: int, action: dict) -> None:
         """Called when a player (human or bot) submits a self-action."""
         if self.state != FSMState.PLAYER_TURN:
@@ -343,7 +451,7 @@ class GameState:
             if i != self.dealer:
                 self._opening_wait[i] = bool(waits(p.hand, p.calls))
             if p.is_bot:
-                await self._debug_log(f"{p.name} opening hand: {''.join(tile_to_str(t) for t in p.hand)}")
+                await self._debug_log(f"{p.name} received the opening hand")
 
         await self.broadcast({
             'type': 'game_start',
@@ -394,6 +502,7 @@ class GameState:
             'type': 'tile_drawn',
             'seat': seat,
             'wall_count': self.wall.remaining(),
+            'hand_count': len(p.hand),
         })
 
         # Compute options for this player
@@ -405,8 +514,10 @@ class GameState:
             'drawn': tile_to_str(tile),
             'your_hand': [tile_to_str(t) for t in p.hand],
             'options': options,
+            'win_score': self._win_preview_score(seat, tile) if 'tsumo' in options else None,
             'quad_options': quad_options,
             'wait_options': self._wait_options(p),
+            'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': 'redraw' in options,
             'pass_count': p.pass_count,
             'straight_triplet_count': p.straight_triplet_count,
@@ -420,7 +531,7 @@ class GameState:
             view = self._build_view(seat)
             view['options'] = options
             action = bot.decide_turn(view)
-            await self._debug_log(f"{p.name} turn hand={view['hand']} options={options} action={action}")
+            await self._debug_log(f"{p.name} turn options={options} action={action.get('action') or action.get('type')}")
             if (action.get('action') or action.get('type')) == 'discard':
                 await asyncio.sleep(_bot_delay())
             await self.handle_player_action(seat, action)
@@ -430,7 +541,7 @@ class GameState:
 
         # Tsumo win
         flags = self._turn_flags
-        if can_win_self_drawn(p.hand[:-1], p.calls, drawn_tile, flags):
+        if can_win_self_drawn(p.hand[:-1], p.calls, drawn_tile, flags) and self._win_meets_threshold(p.seat, drawn_tile):
             options.append('tsumo')
 
         # Concealed quad declare
@@ -446,7 +557,7 @@ class GameState:
         all_vis = self._all_visible_tiles()
         if not self._is_overtime_final_turn() and is_redraw_eligible(
             drawn_tile,
-            own_river=p.all_visible_discards(),
+            own_river=self._own_visible_discards(p),
             all_visible_tiles=all_vis,
         ):
             options.append('redraw')
@@ -460,7 +571,7 @@ class GameState:
 
     def _compute_turn_quad_options(self, p: PlayerState, drawn_tile: Tile) -> dict[str, list[str]]:
         concealed = can_concealed_quad_declare(p.hand[:-1], drawn_tile)
-        upgraded = can_upgraded_quad_declare(p.hand[:-1], p.calls, drawn_tile)
+        upgraded = can_upgraded_quad_declare(p.hand[:-1], p.calls, drawn_tile) if p.has_drawn else []
         if p.has_declared_wait:
             concealed = [tile for tile in concealed if self._self_quad_keeps_wait(p, tile, False)]
             upgraded = [tile for tile in upgraded if self._self_quad_keeps_wait(p, tile, True)]
@@ -519,7 +630,7 @@ class GameState:
                 return
             tile = p.hand[-1]
             all_vis = self._all_visible_tiles()
-            if not is_redraw_eligible(tile, p.all_visible_discards(), all_vis):
+            if not is_redraw_eligible(tile, self._own_visible_discards(p), all_vis):
                 await self.send(seat, {'type': 'error', 'message': 'Redraw not eligible'})
                 return
             await self._do_redraw(seat, tile)
@@ -548,8 +659,12 @@ class GameState:
                 return
             p.has_declared_wait = True
             p.declared_waits = list(declared_waits)
+            p.declared_wait_discard = tile
+            p.declared_wait_river_index = len(p.river)
             await self.broadcast({'type': 'wait_declared', 'seat': seat,
-                                  'waits': [tile_to_str(t) for t in declared_waits]})
+                                  'waits': [tile_to_str(t) for t in declared_waits],
+                                  'tile': tile_to_str(tile),
+                                  'river_index': p.declared_wait_river_index})
             await self._do_discard(seat, tile, False)
 
         else:
@@ -572,7 +687,27 @@ class GameState:
                 await self.send(seat, {'type': 'error', 'message': 'Pass/call limit reached'})
                 return
 
+        danger_count = 0
+        if face_down and self.achievement_fn:
+            opponents = [s for s in self.active_seats if s != seat]
+            flags = {s: self._claim_win_flags(s, seat) for s in opponents}
+            for s in opponents:
+                flags[s].robbing_quad = False
+                flags[s].declared_wait = self.players[s].has_declared_wait
+            hypothetical = settle_wins(
+                winners_data=[(s, tile, 'ron', seat) for s in opponents],
+                player_hands={s: self.players[s].hand for s in opponents},
+                player_calls={s: self.players[s].calls for s in opponents},
+                player_pass_count={s: self.players[s].pass_count for s in opponents},
+                player_declared_wait={s: self.players[s].has_declared_wait for s in opponents},
+                flags_extra=flags,
+            )
+            danger_count = sum(self._win_meets_threshold(winner.seat, tile, seat)
+                               for winner in hypothetical.winners)
+
         p.discard(tile, face_down)
+        if danger_count >= 2:
+            await self.achievement_fn(seat, ['sharp_instinct'] + (['phoenix_escape'] if danger_count == 3 else []))
 
         face_down = face_down and not self._is_overtime_final_turn()
         await self.broadcast({
@@ -582,7 +717,10 @@ class GameState:
             'face_down': face_down,
             'pass_count': p.pass_count,
             'straight_triplet_count': p.straight_triplet_count,
+            'hand_count': len(p.hand),
         })
+
+        await self._send_tenpai_details()
 
         if face_down:
             # Face-down discard: no claims, proceed to next player
@@ -636,10 +774,12 @@ class GameState:
                 has_declared_wait=p.has_declared_wait,
                 downstream_seat=self._next_active_seat(from_seat),
             )
+            if p.has_declared_wait and claims['direct_quad_call'] and not self._direct_quad_keeps_wait(p, tile):
+                claims['direct_quad_call'] = False
 
             # Build option list for the client
             options = []
-            if claims['win']:
+            if claims['win'] and self._win_meets_threshold(s, tile, from_seat):
                 options.append('win')
             final_discard = self._last_overtime_discard()
             if not final_discard and claims['triplet_call']:
@@ -662,6 +802,7 @@ class GameState:
                 'tile': tile_to_str(tile),
                 'from_seat': from_seat,
                 'your_options': options,
+                'win_score': self._win_preview_score(s, tile, from_seat) if 'win' in options else None,
                 'pass_count': p.pass_count,
                 'straight_triplet_count': p.straight_triplet_count,
                 'deadline_ms': 5000,
@@ -672,7 +813,7 @@ class GameState:
             if p.is_bot:
                 bot = p.bot
                 bot_action = bot.decide_claim(self._build_view(s), options)
-                await self._debug_log(f"{p.name} claim tile={tile_to_str(tile)} options={options} action={bot_action}")
+                await self._debug_log(f"{p.name} claim tile={tile_to_str(tile)} options={options} action={bot_action.get('claim')}")
                 bot_claims.append((s, bot_action))
 
         # Bots respond immediately
@@ -687,6 +828,11 @@ class GameState:
         # waiting, we wait for their claim or the timeout.
 
     async def _resolve_claims_phase(self) -> None:
+        # Record only opportunities that were actually legal and offered.
+        # This also covers timeouts and choosing a meld instead of a win.
+        for seat, options in self._claim_options.items():
+            if 'win' in options and self._claims.get(seat, {}).get('claim') != 'win':
+                self._record_missed_ron(seat)
         await self.broadcast({'type': 'claim_resolved', 'window_id': self.window_id})
         self._cancel_timeout()
         from_seat = self._pending_from_seat
@@ -834,6 +980,7 @@ class GameState:
                 'type': 'call_made', 'seat': seat, 'call': TRIPLET_CALL,
                 'tiles': [tile_to_str(tile)] * 3, 'from_seat': from_seat,
                 'pass_count': p.pass_count, 'straight_triplet_count': p.straight_triplet_count,
+                'hand_count': len(p.hand),
             })
 
         elif claim == DIRECT_QUAD_CALL:
@@ -849,6 +996,7 @@ class GameState:
                 'type': 'call_made', 'seat': seat, 'call': DIRECT_QUAD_CALL,
                 'tiles': [tile_to_str(tile)] * 4, 'from_seat': from_seat,
                 'pass_count': p.pass_count, 'straight_triplet_count': p.straight_triplet_count,
+                'hand_count': len(p.hand),
             })
             await self._begin_quad_draw(seat)
             return
@@ -889,6 +1037,7 @@ class GameState:
                 'type': 'call_made', 'seat': seat, 'call': STRAIGHT_CALL,
                 'tiles': [tile_to_str(t) for t in straight_tiles_full], 'from_seat': from_seat,
                 'pass_count': p.pass_count, 'straight_triplet_count': p.straight_triplet_count,
+                'hand_count': len(p.hand),
             })
 
         # After triplet/straight call: player must discard
@@ -903,6 +1052,7 @@ class GameState:
             'your_hand': [tile_to_str(t) for t in p.hand],
             'options': options,
             'wait_options': self._wait_options(p),
+            'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': False,
             'pass_count': p.pass_count,
             'straight_triplet_count': p.straight_triplet_count,
@@ -915,7 +1065,7 @@ class GameState:
             view = self._build_view(seat)
             view['options'] = options
             discard_action = bot.decide_turn(view)
-            await self._debug_log(f"{p.name} after call hand={view['hand']} options={options} action={discard_action}")
+            await self._debug_log(f"{p.name} after-call options={options} action={discard_action.get('action') or discard_action.get('type')}")
             if (discard_action.get('action') or discard_action.get('type')) == 'discard':
                 await asyncio.sleep(_bot_delay())
             await self.handle_player_action(seat, discard_action)
@@ -928,6 +1078,12 @@ class GameState:
         p = self.players[seat]
 
         if is_added:
+            if not p.has_drawn:
+                await self.send(seat, {'type': 'error', 'message': 'Added quad requires a draw; not allowed after chi or pong'})
+                return
+            if tile not in can_upgraded_quad_declare(p.hand[:-1], p.calls, p.hand[-1]):
+                await self.send(seat, {'type': 'error', 'message': 'Invalid added quad'})
+                return
             self._pending_upgraded_quad = (seat, tile)
             await self._begin_quad_rob_window(seat, tile)
             return
@@ -941,6 +1097,7 @@ class GameState:
             'call': CONCEALED_QUAD_DECLARE,
             'tiles': [tile_to_str(tile)] * 4, 'from_seat': seat,
             'pass_count': p.pass_count, 'straight_triplet_count': p.straight_triplet_count,
+            'hand_count': len(p.hand),
         })
 
         await self._begin_quad_draw(seat)
@@ -964,14 +1121,16 @@ class GameState:
                 continue
             p = self.players[s]
             flags = WinFlags(robbing_quad=True, last_tile=self._is_overtime_final_turn())
-            can_win = can_win_on_discard(p.hand, p.calls, tile, flags)
-            options = ['win'] if can_win else ['skip']
+            can_win = (can_win_on_discard(p.hand, p.calls, tile, flags)
+                       and self._win_meets_threshold(s, tile, quad_seat))
+            options = ['win', 'skip'] if can_win else ['skip']
 
             await self.send(s, {
                 'type': 'claim_window',
                 'tile': tile_to_str(tile),
                 'from_seat': quad_seat,
                 'your_options': options,
+                'win_score': self._win_preview_score(s, tile, quad_seat) if 'win' in options else None,
                 'deadline_ms': 5000,
                 'window_id': self.window_id,
                 'deadline_at_ms': int(self.window_deadline_at * 1000),
@@ -981,7 +1140,7 @@ class GameState:
             if p.is_bot:
                 bot = p.bot
                 bot_action = bot.decide_claim(self._build_view(s), options)
-                await self._debug_log(f"{p.name} rob-quad tile={tile_to_str(tile)} options={options} action={bot_action}")
+                await self._debug_log(f"{p.name} rob-quad tile={tile_to_str(tile)} options={options} action={bot_action.get('claim')}")
                 bot_claims.append((s, bot_action))
 
         for s, action in bot_claims:
@@ -1006,15 +1165,14 @@ class GameState:
 
         await self.broadcast({
             'type': 'tile_drawn', 'seat': seat, 'wall_count': self.wall.remaining(),
+            'hand_count': len(p.hand),
         })
 
         # Check win after quad supplement (嶺上開花)
         self._turn_flags = WinFlags(self_drawn=True, after_quad=True,
                                     last_tile=(self.wall.remaining() == 0))
-        flags = self._turn_flags
-        options = ['discard']
-        if can_win_self_drawn(p.hand[:-1], p.calls, tile, flags):
-            options.append('tsumo')
+        options = [option for option in self._compute_turn_options(p, tile)
+                   if option in ('discard', 'tsumo', CONCEALED_QUAD_DECLARE, UPGRADED_QUAD_DECLARE)]
 
         self.state = FSMState.PLAYER_TURN
         self.current_seat = seat
@@ -1025,7 +1183,10 @@ class GameState:
             'drawn': tile_to_str(tile),
             'your_hand': [tile_to_str(t) for t in p.hand],
             'options': options,
+            'quad_options': self._compute_turn_quad_options(p, tile),
+            'win_score': self._win_preview_score(seat, tile) if 'tsumo' in options else None,
             'wait_options': self._wait_options(p),
+            'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': False,
             'pass_count': p.pass_count,
             'straight_triplet_count': p.straight_triplet_count,
@@ -1033,12 +1194,14 @@ class GameState:
             'deadline_at_ms': int(self.turn_deadline_at * 1000),
         })
 
+        await self._send_tenpai_details()
+
         if p.is_bot:
             bot = p.bot
             view = self._build_view(seat)
             view['options'] = options
             action = bot.decide_turn(view)
-            await self._debug_log(f"{p.name} quad draw hand={view['hand']} options={options} action={action}")
+            await self._debug_log(f"{p.name} quad-draw options={options} action={action.get('action') or action.get('type')}")
             if (action.get('action') or action.get('type')) == 'discard':
                 await asyncio.sleep(_bot_delay())
             await self.handle_player_action(seat, action)
@@ -1058,6 +1221,7 @@ class GameState:
             'face_down': False,
             'pass_count': p.pass_count,
             'straight_triplet_count': p.straight_triplet_count,
+            'hand_count': len(p.hand),
         })
         await self.broadcast({'type': 'redraw', 'seat': seat})
         await self._begin_await_claims(seat, tile, no_claim_next_seat=seat)
@@ -1072,8 +1236,11 @@ class GameState:
 
         winners_payload = []
         for w in result.winners:
+            notes = w.scoring.explanation.additional_notes
             fans_payload = [
-                {'id': af.fan.id, 'name': af.fan.name_c or af.fan.name_e, 'value': af.score}
+                {'id': af.fan.id, 'name': af.fan.name_c or af.fan.name_e,
+                 'name_e': af.fan.name_e, 'value': af.score,
+                 'base_value': af.fan.value, 'level': fan_level(af.fan.value)}
                 for af in w.scoring.achieved_fans
             ]
             winners_payload.append({
@@ -1083,6 +1250,11 @@ class GameState:
                 'payment_multiplier': w.payment_multiplier,
                 'overtime': w.payment_multiplier == 2,
                 'active_seats': list(w.active_seats or range(self.num_players)),
+                'winning_tile': tile_to_str(w.scoring.explanation.winning_tile),
+                'special_win_tags': [
+                    tag for marker, tag in (('+AQ', 'after_quad'), ('+RQ', 'robbing_quad'), ('+LT', 'last_tile'))
+                    if marker in notes
+                ],
                 'payouts': ([{'seat': w.from_seat, 'amount': w.final_score * w.payment_multiplier}]
                             if w.win_type == 'ron' else [
                                 {'seat': other, 'amount': w.final_score}
@@ -1095,6 +1267,9 @@ class GameState:
                 'fans': fans_payload,
                 'raw_score': w.scoring.total_score,
                 'final_score': w.final_score,
+                'mangan': w.scoring.is_excellence or sum(af.fan.value for af in w.scoring.achieved_fans) >= 3000,
+                'cumulative_mangan': not w.scoring.is_excellence and sum(
+                    af.fan.value for af in w.scoring.achieved_fans) >= 3000,
             })
 
         for p in self.players:
@@ -1173,6 +1348,78 @@ class GameState:
             for c in p.calls
         )
 
+    def _win_preview_score(self, seat: int, tile: Tile, from_seat: int | None = None) -> int | None:
+        """Actual hand score, including bonuses, before payment multipliers."""
+        p = self.players[seat]
+        flags = copy(self._turn_flags) if from_seat is None else self._claim_win_flags(seat, from_seat)
+        flags.declared_wait = p.has_declared_wait
+        hand = p.hand[:-1] if from_seat is None else p.hand
+        scored = score_hand(hand, p.calls, tile, flags)
+        return scored.total_score if scored is not None else None
+
+    def _win_meets_threshold(self, seat: int, tile: Tile, from_seat: int | None = None) -> bool:
+        """Whether a win clears the threshold and applicable ron restrictions.
+
+        The claim/turn option lists are computed from hand shape alone.  If a
+        below-threshold win is offered, the client's auto-win preference can
+        claim it, close the window, and thereby discard a legal pon/kong
+        choice before settlement rejects the win.
+        """
+        p = self.players[seat]
+        if from_seat is None:
+            base = self._turn_flags
+            flags = WinFlags(
+                self_drawn=base.self_drawn,
+                last_tile=base.last_tile,
+                declared_wait=p.has_declared_wait,
+                after_quad=base.after_quad,
+                heavenly=base.heavenly,
+                earthly=base.earthly,
+                heavenly_wait=base.heavenly_wait,
+            )
+            hand = p.hand[:-1]
+        else:
+            flags = self._claim_win_flags(seat, from_seat)
+            flags.declared_wait = p.has_declared_wait
+            # Circumstantial bonuses affect settlement, never ron eligibility
+            # or the score a player must exceed after passing a win.
+            flags.last_tile = False
+            flags.robbing_quad = False
+            hand = p.hand
+        scored = score_hand(hand, p.calls, tile, flags)
+        if scored is None:
+            return False
+        return (meets_threshold(scored, p.pass_count, self._is_concealed(p), p.has_declared_wait)
+                and (from_seat is None or self._ron_allowed(p, tile, scored)))
+
+    def _ron_allowed(self, p: PlayerState, tile: Tile, scored: ScoringResult) -> bool:
+        """Check history and missed ron using a score without last-tile/rob-quad bonuses."""
+        if tile in p.missed_ron_tiles:
+            return False
+        if p.missed_ron_score is not None and scored.total_score <= p.missed_ron_score:
+            return False
+        fan_ids = {achieved.fan.id for achieved in scored.achieved_fans}
+        if 121 in fan_ids and any(discard.is_terminal_or_honor() for discard in p.river):
+            return False
+        return tile not in p.river or 101 in fan_ids
+
+    def _record_missed_ron(self, seat: int) -> None:
+        tile = self._pending_discard
+        if tile is None:
+            return
+        p = self.players[seat]
+        flags = self._claim_win_flags(seat, self._pending_from_seat)
+        flags.declared_wait = p.has_declared_wait
+        flags.last_tile = False
+        flags.robbing_quad = False
+        scored = score_hand(p.hand, p.calls, tile, flags)
+        if scored is None or not self._ron_allowed(p, tile, scored):
+            return
+        if not meets_threshold(scored, p.pass_count, self._is_concealed(p), p.has_declared_wait):
+            return
+        p.missed_ron_score = max(p.missed_ron_score or 0, scored.total_score)
+        p.missed_ron_tiles.add(tile)
+
     def _claim_win_flags(self, seat: int, from_seat: int) -> WinFlags:
         """Flags applicable to a discard win, including first/final turns."""
         first_discard = self._draw_count == 1 and from_seat == self.dealer
@@ -1236,30 +1483,25 @@ class GameState:
         result = waits(hand, p.calls + [Call(CallType.QUAD, [tile] * 4)])
         return set(result) == set(p.declared_waits) if p.has_declared_wait else bool(result)
 
+    def _own_visible_discards(self, p: PlayerState) -> list[Tile]:
+        """Face-up discards still in the river; a claimed discard is no longer there."""
+        called = set(self._called_river_tiles.get(p.seat, []))
+        return [t for i, (t, fd) in enumerate(zip(p.river, p.river_face_down))
+                if not fd and i not in called]
+
     def _all_visible_tiles(self) -> list[Tile]:
         visible = []
         for p in self.players:
-            visible.extend(p.all_visible_discards())
+            visible.extend(self._own_visible_discards(p))
             for call in p.calls:
                 if call.call_type != CallType.CONCEALED_QUAD:
                     visible.extend(call.tiles)
         return visible
 
     def _wait_options(self, p: PlayerState) -> list[dict]:
-        """Return discard-to-wait choices with remaining tile counts."""
+        """Return discard-to-wait choices with remaining counts and wait details."""
         if p.has_declared_wait:
             return []
-
-        visible = list(p.river) + list(p.hand)
-        for call in p.calls:
-            visible.extend(call.tiles)
-        for other in self.players:
-            if other is p:
-                continue
-            visible.extend(other.all_visible_discards())
-            for call in other.calls:
-                if call.call_type != CallType.CONCEALED_QUAD:
-                    visible.extend(call.tiles)
 
         result = []
         for discard in dict.fromkeys(p.hand):
@@ -1268,14 +1510,90 @@ class GameState:
             waiting = waits(hand_after, p.calls)
             if not waiting:
                 continue
-            visible_after = list(visible)
-            visible_after.remove(discard)
+            # Show the same wait-by-wait payout information that the player
+            # would see after actually declaring, so the discard can be chosen
+            # with the scores in view.
+            hypothetical = copy(p)
+            hypothetical.hand = hand_after
+            hypothetical.river = [*p.river, discard]
+            hypothetical.river_face_down = [*p.river_face_down, False]
+            hypothetical.has_declared_wait = self._is_concealed(p)
+            details = self._tenpai_details(hypothetical)
             result.append({
                 'discard': tile_to_str(discard),
                 'waits': [tile_to_str(tile) for tile in waiting],
-                'outs': sum(max(0, 4 - visible_after.count(tile)) for tile in waiting),
+                'outs': sum(row['remaining'] for row in details['waits']) if details else 0,
+                'details': details,
             })
         return result
+
+    def _visible_tiles_for(self, p: PlayerState) -> list[Tile]:
+        """Tiles this player can account for when counting remaining copies."""
+        visible = self._own_visible_discards(p) + list(p.hand)
+        for call in p.calls:
+            visible.extend(call.tiles)
+        for other in self.players:
+            if other is p:
+                continue
+            visible.extend(self._own_visible_discards(other))
+            for call in other.calls:
+                if call.call_type != CallType.CONCEALED_QUAD:
+                    visible.extend(call.tiles)
+        return visible
+
+    def _shot_value(self, p: PlayerState, tile: Tile, self_drawn: bool,
+                    concealed: bool, hand: list[Tile] | None = None) -> tuple[int, bool]:
+        flags = WinFlags(self_drawn=self_drawn, declared_wait=p.has_declared_wait)
+        scored = score_hand(hand if hand is not None else p.hand, p.calls, tile, flags)
+        if scored is None:
+            return 0, False
+        return scored.total_score, (meets_threshold(
+            scored, p.pass_count, concealed, p.has_declared_wait)
+            and (self_drawn or self._ron_allowed(p, tile, scored)))
+
+    def _tenpai_details(self, p: PlayerState) -> dict | None:
+        """Wait-by-wait payout/threshold details for the current concealed hand."""
+        # During a turn the extra tile can be the tile just drawn.  Tenpai
+        # information is about the 13/10/... tiles already held, so exclude
+        # that trailing tile when evaluating the waiting hand.
+        hand = p.hand
+        if len(hand) % 3 == 2:
+            hand = hand[:-1]
+        if len(hand) % 3 != 1:
+            return None
+        waiting = waits(hand, p.calls)
+        if not waiting:
+            return None
+        visible = self._visible_tiles_for(p)
+        concealed = self._is_concealed(p)
+        threshold = 500 if concealed else [150, 300, 500][min(p.pass_count, 2)]
+        rows = []
+        for tile in waiting:
+            ron, ron_ok = self._shot_value(p, tile, False, concealed, hand)
+            tsumo, tsumo_ok = self._shot_value(p, tile, True, concealed, hand)
+            rows.append({
+                'tile': tile_to_str(tile),
+                'remaining': max(0, 4 - visible.count(tile)),
+                'ron': ron,
+                'tsumo': tsumo,
+                'ron_ok': ron_ok,
+                'tsumo_ok': tsumo_ok,
+                'tsumo_waived': bool(concealed and tsumo_ok and tsumo < threshold),
+            })
+        return {
+            'pass_count': p.pass_count,
+            'declared_wait': p.has_declared_wait,
+            'concealed': concealed,
+            'threshold': threshold,
+            'waits': rows,
+        }
+
+    async def _send_tenpai_details(self) -> None:
+        for seat in sorted(self.active_seats):
+            player = self.players[seat]
+            if player.is_bot:
+                continue
+            await self.send(seat, {'type': 'tenpai_details', 'tenpai': self._tenpai_details(player)})
 
     def _build_view(self, seat: int) -> dict:
         """Build the view dict that bots and the personal state use."""
@@ -1316,8 +1634,9 @@ class GameState:
         p = self.players[seat]
         quad_options = {'concealed': [], 'upgraded': []}
         if self.state == FSMState.PLAYER_TURN and seat == self.current_seat and p.hand:
-            legal_options = self._compute_turn_options(p, p.hand[-1])
-            quad_options = self._compute_turn_quad_options(p, p.hand[-1])
+            legal_options = self._compute_turn_options(p, p.hand[-1]) if p.has_drawn else ['discard']
+            if p.has_drawn:
+                quad_options = self._compute_turn_quad_options(p, p.hand[-1])
         elif self.state == FSMState.AWAIT_CLAIMS and seat in self._claim_options and seat not in self._claims:
             legal_options = self._claim_options[seat]
         else:
@@ -1365,8 +1684,12 @@ class GameState:
             'straight_triplet_count': p.straight_triplet_count,
             'has_declared_wait': p.has_declared_wait,
             'legal_options': legal_options,
+            'win_score': (self._win_preview_score(seat, self._pending_discard, self._pending_from_seat)
+                          if 'win' in legal_options and self._pending_discard is not None
+                          else self._win_preview_score(seat, p.hand[-1])
+                          if 'tsumo' in legal_options and p.hand else None),
             'quad_options': quad_options,
-            'drawn_tile': tile_to_str(p.hand[-1]) if self.state == FSMState.PLAYER_TURN and seat == self.current_seat and p.hand else None,
+            'drawn_tile': tile_to_str(p.hand[-1]) if self.state == FSMState.PLAYER_TURN and seat == self.current_seat and p.hand and p.has_drawn else None,
             'claim_tile': tile_to_str(self._pending_discard) if self._pending_discard else None,
             'claim_from_seat': self._pending_from_seat if self.state == FSMState.AWAIT_CLAIMS else None,
             'turn_id': self.turn_id,
@@ -1376,6 +1699,13 @@ class GameState:
             'time_cards_remaining': self.time_cards_remaining[seat],
             'waits': [tile_to_str(t) for t in p.declared_waits],
             'wait_options': self._wait_options(p) if self.state == FSMState.PLAYER_TURN and seat == self.current_seat else [],
+            'tenpai_details': self._tenpai_details(p),
+            'declared_wait_discards': {
+                str(op.seat): {'tile': tile_to_str(op.declared_wait_discard),
+                               'river_index': op.declared_wait_river_index}
+                for op in self.players
+                if op.declared_wait_discard is not None and op.declared_wait_river_index is not None
+            },
         }
 
     async def _debug_log(self, message: str) -> None:
@@ -1411,7 +1741,7 @@ class GameState:
             has_declared_wait=p.has_declared_wait,
         )
 
-        if claim == 'win' and claims['win']:
+        if claim == 'win' and claims['win'] and self._win_meets_threshold(seat, tile, self._pending_from_seat):
             return claim_action
         normalized = {**claim_action, 'claim': claim}
 
@@ -1457,6 +1787,7 @@ class GameState:
                     'tiles': [tile_to_str(tile)] * 4, 'from_seat': owner,
                     'pass_count': player.pass_count,
                     'straight_triplet_count': player.straight_triplet_count,
+                    'hand_count': len(player.hand),
                 })
                 self._pending_upgraded_quad = None
             self._pending_robbing_quad = False

@@ -11,12 +11,17 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+import email_accounts
 from pydantic import BaseModel, Field
 
-from db import authenticate, create_session, create_user, delete_session, fan_catalog_stats, init_db, profile, replay_for_user, replays_for_user, user_from_session
+from db import (achievements, authenticate, claim_achievement, create_session, create_user,
+                delete_session, fan_catalog_stats, init_db, profile, replay_for_user, replays_for_user,
+                user_from_session)
 from multiplayer import Lobby
-from progression import fan_level
+from progression import ACHIEVEMENT_REWARDS, fan_level
 from scoring.fan import load_fans_from_csv
+from scoring.parsing import parse_hand
 from fairness import close_interrupted_matches, public_keys
 from protocol.messages import parse_client_message
 
@@ -24,10 +29,12 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title='IMR Online Server')
+app.include_router(email_accounts.router)
 app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173', 'http://127.0.0.1:5173'], allow_credentials=True,
                    allow_methods=['*'], allow_headers=['*'])
 
 connections: dict[int, WebSocket] = {}
+player_sockets: dict[int, set[WebSocket]] = {}
 
 
 async def send_user(user_id: int, msg: dict) -> None:
@@ -52,6 +59,11 @@ class Credentials(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class Registration(Credentials):
+    email: str | None = Field(default=None,max_length=254)
+    language: email_accounts.Language = 'en'
+
+
 def request_user(request: Request) -> dict:
     user = user_from_session(request.cookies.get('imr_session'))
     if not user:
@@ -71,6 +83,7 @@ async def healthz():
 @app.on_event('startup')
 async def startup() -> None:
     init_db()
+    email_accounts.init()
     close_interrupted_matches()
     public_keys()
 
@@ -82,9 +95,10 @@ async def get_fairness():
 
 
 @app.post('/api/auth/register')
-async def register(body: Credentials):
+async def register(body: Registration):
+    email = email_accounts.normalize_email(body.email) if body.email and body.email.strip() else None
     try:
-        user = create_user(body.username, body.password)
+        user = create_user(body.username, body.password, email, body.language)
     except Exception as exc:
         if 'UNIQUE' in str(exc).upper():
             raise HTTPException(409, 'Username already exists')
@@ -97,12 +111,26 @@ async def register(body: Credentials):
     return out
 
 
+@app.post('/api/account/recovery/reset')
+async def recover_password(body: email_accounts.RecoveryCode, request: Request):
+    user_id = await run_in_threadpool(email_accounts.reset, body, request)
+    for ws in tuple(player_sockets.get(user_id, ())):
+        try:
+            await ws.close(code=4401, reason='Password reset')
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+    return {'ok':True}
+
+
 @app.post('/api/auth/login')
 async def login(body: Credentials):
-    user = authenticate(body.username, body.password)
+    user = await run_in_threadpool(authenticate,body.username,body.password)
     if not user:
         raise HTTPException(401, 'Invalid username or password')
-    token = create_session(user['id'])
+    try:
+        token = await run_in_threadpool(create_session,user['id'],password=body.password)
+    except ValueError:
+        raise HTTPException(401, 'Invalid username or password') from None
     from fastapi.responses import JSONResponse
     out = JSONResponse({'user': user})
     out.set_cookie('imr_session', token, httponly=True, secure=secure_cookie(), samesite='lax', max_age=30 * 86400)
@@ -131,19 +159,53 @@ async def get_profile(request: Request):
     return profile(request_user(request)['id'])
 
 
+def fan_example_payload(notation: str) -> dict | None:
+    """Turn a fan.csv example notation into tiles the fan catalog can render."""
+    parsed, _error = parse_hand((notation or '').strip())
+    if parsed is None:
+        return None
+    return {
+        'calls': [str(call) for call in parsed.calls],
+        'hand': [str(tile) for tile in parsed.hand_tiles],
+        'winning_tile': str(parsed.winning_tile) if parsed.winning_tile else '',
+        'self_drawn': bool(parsed.is_self_drawn),
+        'notes': parsed.additional_notes,
+    }
+
+
 @app.get('/api/fans')
 async def get_fans(request: Request):
     user_id = request_user(request)['id']
     catalog = load_fans_from_csv()
     levels = {fan.id: fan_level(fan.value) for fan in catalog.values()}
     stats = fan_catalog_stats(user_id, levels)
-    return {'fans': [
+    return {'player_count': stats['player_count'], 'level_stats': stats['level_stats'], 'fans': [
         {'id': fan.id, 'name_c': fan.name_c, 'name_e': fan.name_e,
          'value': fan.value, 'level': levels[fan.id], 'count': stats['counts'].get(fan.id, 0),
          'regular_count': stats['regular_counts'].get(fan.id, 0),
-         'overtime_count': stats['overtime_counts'].get(fan.id, 0)}
+         'overtime_count': stats['overtime_counts'].get(fan.id, 0),
+         'players': stats['fan_players'].get(fan.id, 0),
+         'desc_c': fan.desc_c, 'desc_e': fan.desc_e, 'hand_format': fan.hand_format,
+         'example': fan_example_payload(fan.examples)}
         for fan in sorted(catalog.values(), key=lambda fan: (-fan.value, fan.id))
     ]}
+
+
+@app.get('/api/achievements')
+async def get_achievements(request: Request):
+    return {'achievements': achievements(request_user(request)['id'])}
+
+
+@app.post('/api/achievements/{achievement_id}/claim')
+async def claim_user_achievement(achievement_id: str, request: Request):
+    user_id = request_user(request)['id']
+    if achievement_id not in ACHIEVEMENT_REWARDS:
+        raise HTTPException(404, 'Unknown achievement')
+    try:
+        earned = claim_achievement(user_id, achievement_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {'earned': earned, 'profile': profile(user_id), 'achievements': achievements(user_id)}
 
 
 @app.get('/api/replays/{match_id}')
@@ -176,7 +238,8 @@ async def handle_ws_message(user: dict, msg: dict) -> None:
         if room.id == '63549000':
             await lobby.start_test_room(room)
     elif kind == 'set_room_config':
-        room = await lobby.set_config(user_id, int(msg.get('length', 1)), {}, msg.get('overtime'))
+        room = await lobby.set_config(user_id, int(msg.get('length', 1)), {}, msg.get('no_elimination'),
+                                      msg.get('overtime'))
         await room_state(room)
     elif kind == 'start_room':
         await lobby.start_room(user_id)
@@ -187,8 +250,16 @@ async def handle_ws_message(user: dict, msg: dict) -> None:
         await lobby.leave_queue(user_id, length)
     elif kind == 'practice_start':
         await lobby.start_practice(user_id, user['username'], bool(msg.get('overtime', True)))
+    elif kind == 'sample_start':
+        await lobby.start_sample(user_id, user['username'], msg['sample_id'])
     elif kind == 'leave_room':
         await lobby.leave_room(user_id)
+    elif kind == 'return_room':
+        await lobby.return_to_room(user_id)
+    elif kind == 'continue_hand':
+        match = lobby.matches.get(lobby.user_match.get(user_id, ''))
+        if match:
+            match.continue_hand(user_id, int(msg['hand']))
     elif kind == 'discard':
         match = lobby.matches.get(lobby.user_match.get(user_id, ''))
         if match:
@@ -215,12 +286,14 @@ async def handle_ws_message(user: dict, msg: dict) -> None:
 
 @app.websocket('/ws')
 async def websocket_endpoint(ws: WebSocket) -> None:
-    user = user_from_session(ws.cookies.get('imr_session'))
+    session_token = ws.cookies.get('imr_session')
+    user = user_from_session(session_token)
     if not user:
         await ws.close(code=4401, reason='Login required')
         return
     await ws.accept()
     connections[user['id']] = ws
+    player_sockets.setdefault(user['id'], set()).add(ws)
     try:
         await send_user(user['id'], {'type': 'session', 'user': user, 'profile': profile(user['id'])})
         await send_user(user['id'], lobby.snapshot())
@@ -230,6 +303,9 @@ async def websocket_endpoint(ws: WebSocket) -> None:
             await existing_match.resume_state(user['id'])
         while True:
             data = json.loads(await ws.receive_text())
+            if not user_from_session(session_token):
+                await ws.close(code=4401, reason='Login required')
+                return
             try:
                 await handle_ws_message(user, data)
             except (ValueError, TypeError) as exc:
@@ -240,6 +316,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
     except (WebSocketDisconnect, json.JSONDecodeError):
         pass
     finally:
+        sockets = player_sockets[user['id']]
+        sockets.discard(ws)
+        if not sockets:
+            player_sockets.pop(user['id'], None)
         is_current = connections.get(user['id']) is ws
         if is_current:
             connections.pop(user['id'], None)
@@ -286,3 +366,7 @@ if dist_index.exists():
     @app.get('/fairness.html')
     async def fairness_page():
         return FileResponse(dist_index.parent / 'fairness.html')
+
+    @app.get('/board-editor.html')
+    async def board_editor_page():
+        return FileResponse(dist_index.parent / 'board-editor.html')
