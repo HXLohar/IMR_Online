@@ -23,12 +23,12 @@ def test_threshold_is_enabled_without_an_explicit_test_override(monkeypatch):
     assert meets_threshold(scoring(self_drawn=True), pass_count=0, is_concealed=True, has_declared_wait=False)
 
 
-def test_threshold_override_is_explicit_and_accidental_fans_do_not_count(monkeypatch):
+def test_threshold_override_is_explicit_and_accidental_fans_count(monkeypatch):
     monkeypatch.setenv('IMR_WIN_THRESHOLD_MODE', 'test')
     assert meets_threshold(scoring(), pass_count=0, is_concealed=False, has_declared_wait=False)
 
     monkeypatch.delenv('IMR_WIN_THRESHOLD_MODE', raising=False)
-    assert not meets_threshold(scoring(500, fan_id=407), pass_count=0,
+    assert meets_threshold(scoring(500, fan_id=407), pass_count=0,
                                is_concealed=False, has_declared_wait=False)
     assert meets_threshold(scoring(300, fan_id=401), pass_count=0,
                            is_concealed=False, has_declared_wait=False)

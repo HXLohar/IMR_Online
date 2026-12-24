@@ -100,7 +100,7 @@ def score_json(result, overrides: dict) -> dict:
     kept = {fan.id for fan in result.after_override_fans}
     counted = {achieved.fan.id for achieved in result.achieved_fans}
     original = sum(achieved.fan.value for achieved in result.achieved_fans)
-    excess = max(0, original - 3000) if not result.is_excellence else 0
+    excess = max(0, original - 2000) if not result.is_excellence else 0
     return {
         'id': explanation.explanation_id,
         'pattern': explanation.pattern_type,
@@ -113,7 +113,7 @@ def score_json(result, overrides: dict) -> dict:
         'detected_fans': [fan_json(fan) for fan in result.detected_fans],
         'overridden_fans': [
             {**fan_json(fan), 'by': [source.id for source in result.detected_fans
-                                      if fan.id in overrides[source.id]]}
+                                      if fan.id in overrides[source.id] or fan.id in source.overrides]}
             for fan in result.detected_fans if fan.id not in kept
         ],
         'excluded_fans': [fan_json(fan) for fan in result.after_override_fans if fan.id not in counted],
@@ -124,7 +124,7 @@ def score_json(result, overrides: dict) -> dict:
         'halved_excess': (excess // 2) // 100 * 100 if excess else 0,
         'total': result.total_score,
         'limit_type': 'standard' if result.is_excellence else (
-            'cumulative' if original >= 3000 else 'none'
+            'cumulative' if original >= 2000 else 'none'
         ),
     }
 
@@ -135,7 +135,7 @@ def build_case(index: int, parsed: ParsedHand, shape: str, generated_groups: lis
     self_drawn = parsed.is_self_drawn
     notes = parsed.additional_notes.upper()
     flags = WinFlags(self_drawn=self_drawn, last_tile='+LT' in notes,
-                     declared_wait='+DW' in notes, after_quad='+AQ' in notes,
+                     declared_wait='+DW' in notes, after_quad='+AQ' in notes, opening_quad='+OQ' in notes,
                      robbing_quad='+RQ' in notes, heavenly='+BOH' in notes,
                      earthly='+BOE' in notes, heavenly_wait='+EW' in notes)
     valid, validation_error = validate_hand(parsed)

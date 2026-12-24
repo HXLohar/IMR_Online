@@ -6,10 +6,6 @@ Implements:
   - Payment calculation (ron = loser pays the hand multiplier; tsumo = each pays 1×).
   - Rang_guo penalty at exhaustive draw (让过賠付).
 
-Accidental/circumstantial fans excluded from threshold check:
-  fan IDs: 407 (after_quad), 408 (robbing_quad), 409 (grab_moon),
-           111 (heavenly), 112 (earthly), 411 (heavenly_wait), 401 (all_triplets).
-  NOTE: all_triplets upper-tier fans CAN count — we only exclude bare 401.
 """
 from __future__ import annotations
 import os
@@ -18,10 +14,6 @@ from dataclasses import dataclass
 from scoring.api import WinFlags, score_hand, waits, ScoringResult
 from game.tiles import Tile
 from scoring.parsing import Call
-
-
-# Fan IDs that do NOT count toward the win threshold
-_THRESHOLD_EXCLUDED = {407, 408, 409, 111, 112, 411}
 
 
 @dataclass
@@ -45,11 +37,7 @@ class SettleResult:
 
 
 def _threshold_score(sr: ScoringResult) -> int:
-    """Total score excluding threshold-exempt fans."""
-    return sum(
-        af.score for af in sr.achieved_fans
-        if af.fan.id not in _THRESHOLD_EXCLUDED
-    )
+    return sum(af.score for af in sr.achieved_fans)
 
 
 def meets_threshold(

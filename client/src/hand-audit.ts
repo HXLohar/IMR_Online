@@ -212,7 +212,7 @@ function renderExplanation(result: Explanation, best: boolean): HTMLElement {
   if (result.limit_type === 'standard') {
     formula.textContent = `標準滿貫：主番原值計入；其餘每番折半、向下取百且至少 300 分。原值合計 ${result.raw_total}，計入合計 ${result.total} 分。`
   } else if (result.excess) {
-    formula.textContent = `累積滿貫：原值合計 ${result.raw_total}；超出 3000 的 ${result.excess} 分折半並向下取百，計入 ${result.halved_excess}；總分 3000 + ${result.halved_excess} = ${result.total}。`
+    formula.textContent = `累積滿貫：原值合計 ${result.raw_total}；超出 2000 的 ${result.excess} 分折半並向下取百，計入 ${result.halved_excess}；總分 2000 + ${result.halved_excess} = ${result.total}。`
   } else {
     formula.textContent = `${result.limit_type === 'cumulative' ? '累積滿貫' : '非滿貫'}：各番合計 ${result.raw_total} = ${result.total} 分。`
   }

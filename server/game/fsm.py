@@ -13,6 +13,8 @@ The resolve_claims() helper is a pure function for easy unit-testing.
 """
 from __future__ import annotations
 import asyncio
+import secrets
+from collections import deque
 import os
 import time
 from copy import copy
@@ -35,6 +37,7 @@ from game.settle import settle_wins, settle_exhaustive_draw, meets_threshold
 from scoring.parsing import Call, CallType
 from scoring.api import WinFlags, ScoringResult, waits, score_hand
 from progression import fan_level
+from scoring.fan import MANGAN, check_121_all_waits_thirteen_orphans
 
 STRAIGHT_CALL = 'straight_call'
 
@@ -174,6 +177,8 @@ class GameState:
         self._extension_used: set[int] = set()
         self._turn_flags = WinFlags()
         self._opening_wait: dict[int, bool] = {}
+        self._recent_discards: deque[Tile] = deque(maxlen=5)
+        self._delay_count = 0
         self._draw_count = 0
         self._pending_robbing_quad = False
         self._pending_upgraded_quad: tuple[int, Tile] | None = None
@@ -306,6 +311,8 @@ class GameState:
         self.state = FSMState.DEALING
         self.dealer = int(setup['dealer'])
         self.wall = build_sample_wall(sample_id, setup)
+        self._recent_discards.clear()
+        self._delay_count = 0
         self._draw_count = int(setup.get('draw_count', 0))
         self._opening_wait = {}
         self._pending_discard = None
@@ -433,6 +440,8 @@ class GameState:
         self._cancel_timeout()
         self.state = FSMState.DEALING
         self.wall = Wall(seed=self._seed, order=self._wall_order)
+        self._recent_discards.clear()
+        self._delay_count = 0
         self._draw_count = 0
         self._opening_wait = {}
         self._pending_robbing_quad = False
@@ -735,6 +744,20 @@ class GameState:
     # Claims window
     # ------------------------------------------------------------------
 
+    def _claim_delay(self, tile: Tile, redraw: bool) -> float:
+        # Only public discards enter history. Use entropy independent of the wall.
+        repeated = tile in self._recent_discards
+        self._recent_discards.append(tile)
+        if (redraw or repeated or self._delay_count >= 5 or not self.wall
+                or not self.wall.remaining() or any(len(p.river) < 3 for p in self.players)
+                or any(options != ['skip'] for options in self._claim_options.values())):
+            return 0
+        # About 20 eligible discards per hand in sampled replays.
+        if secrets.randbelow(100) >= 10:
+            return 0
+        self._delay_count += 1
+        return (1500 + secrets.randbelow(2501)) / 1000
+
     async def _begin_await_claims(
         self,
         from_seat: int,
@@ -816,6 +839,13 @@ class GameState:
                 await self._debug_log(f"{p.name} claim tile={tile_to_str(tile)} options={options} action={bot_action.get('claim')}")
                 bot_claims.append((s, bot_action))
 
+        delay = self._claim_delay(tile, no_claim_next_seat is not None)
+        if delay:
+            window = self.window_id
+            await asyncio.sleep(delay)
+            if self.state != FSMState.AWAIT_CLAIMS or self.window_id != window:
+                return
+
         # Bots respond immediately
         for s, action in bot_claims:
             await self.handle_claim(s, action)
@@ -856,15 +886,8 @@ class GameState:
 
     async def _do_tsumo(self, seat: int, tile: Tile) -> None:
         p = self.players[seat]
-        flags = WinFlags(
-            self_drawn=self._turn_flags.self_drawn,
-            last_tile=self._turn_flags.last_tile,
-            declared_wait=p.has_declared_wait,
-            after_quad=self._turn_flags.after_quad,
-            heavenly=self._turn_flags.heavenly,
-            earthly=self._turn_flags.earthly,
-            heavenly_wait=self._turn_flags.heavenly_wait,
-        )
+        flags = copy(self._turn_flags)
+        flags.declared_wait = p.has_declared_wait
         result = settle_wins(
             winners_data=[(seat, tile, 'tsumo', -1)],
             player_hands={s: self.players[s].hand[:-1] for s in range(self.num_players)},
@@ -1169,7 +1192,7 @@ class GameState:
         })
 
         # Check win after quad supplement (嶺上開花)
-        self._turn_flags = WinFlags(self_drawn=True, after_quad=True,
+        self._turn_flags = WinFlags(self_drawn=True, after_quad=True, opening_quad=not p.river,
                                     last_tile=(self.wall.remaining() == 0))
         options = [option for option in self._compute_turn_options(p, tile)
                    if option in ('discard', 'tsumo', CONCEALED_QUAD_DECLARE, UPGRADED_QUAD_DECLARE)]
@@ -1267,9 +1290,9 @@ class GameState:
                 'fans': fans_payload,
                 'raw_score': w.scoring.total_score,
                 'final_score': w.final_score,
-                'mangan': w.scoring.is_excellence or sum(af.fan.value for af in w.scoring.achieved_fans) >= 3000,
+                'mangan': w.scoring.is_excellence or sum(af.fan.value for af in w.scoring.achieved_fans) >= MANGAN,
                 'cumulative_mangan': not w.scoring.is_excellence and sum(
-                    af.fan.value for af in w.scoring.achieved_fans) >= 3000,
+                    af.fan.value for af in w.scoring.achieved_fans) >= MANGAN,
             })
 
         for p in self.players:
@@ -1366,59 +1389,39 @@ class GameState:
         choice before settlement rejects the win.
         """
         p = self.players[seat]
-        if from_seat is None:
-            base = self._turn_flags
-            flags = WinFlags(
-                self_drawn=base.self_drawn,
-                last_tile=base.last_tile,
-                declared_wait=p.has_declared_wait,
-                after_quad=base.after_quad,
-                heavenly=base.heavenly,
-                earthly=base.earthly,
-                heavenly_wait=base.heavenly_wait,
-            )
-            hand = p.hand[:-1]
-        else:
-            flags = self._claim_win_flags(seat, from_seat)
-            flags.declared_wait = p.has_declared_wait
-            # Circumstantial bonuses affect settlement, never ron eligibility
-            # or the score a player must exceed after passing a win.
-            flags.last_tile = False
-            flags.robbing_quad = False
-            hand = p.hand
+        flags = copy(self._turn_flags) if from_seat is None else self._claim_win_flags(seat, from_seat)
+        flags.declared_wait = p.has_declared_wait
+        hand = p.hand[:-1] if from_seat is None else p.hand
         scored = score_hand(hand, p.calls, tile, flags)
         if scored is None:
             return False
-        return (meets_threshold(scored, p.pass_count, self._is_concealed(p), p.has_declared_wait)
-                and (from_seat is None or self._ron_allowed(p, tile, scored)))
+        if not meets_threshold(scored, p.pass_count, self._is_concealed(p), p.has_declared_wait):
+            return False
+        if from_seat is None:
+            return True
+        basic = score_hand(hand, p.calls, tile, WinFlags()) if p.missed_ron_score is not None else scored
+        return basic is not None and self._ron_allowed(p, tile, basic)
 
     def _ron_allowed(self, p: PlayerState, tile: Tile, scored: ScoringResult) -> bool:
-        """Check history and missed ron using a score without last-tile/rob-quad bonuses."""
+        """The full score qualifies the hand. Only the hand itself can beat a missed ron."""
         if tile in p.missed_ron_tiles:
             return False
         if p.missed_ron_score is not None and scored.total_score <= p.missed_ron_score:
             return False
-        fan_ids = {achieved.fan.id for achieved in scored.achieved_fans}
-        if 121 in fan_ids and any(discard.is_terminal_or_honor() for discard in p.river):
+        if (check_121_all_waits_thirteen_orphans(scored.explanation)
+                and any(discard.is_terminal_or_honor() for discard in p.river)):
             return False
-        return tile not in p.river or 101 in fan_ids
+        return tile not in p.river or any(af.fan.id == 101 for af in scored.achieved_fans)
 
     def _record_missed_ron(self, seat: int) -> None:
         tile = self._pending_discard
-        if tile is None:
+        if tile is None or not self._win_meets_threshold(seat, tile, self._pending_from_seat):
             return
         p = self.players[seat]
-        flags = self._claim_win_flags(seat, self._pending_from_seat)
-        flags.declared_wait = p.has_declared_wait
-        flags.last_tile = False
-        flags.robbing_quad = False
-        scored = score_hand(p.hand, p.calls, tile, flags)
-        if scored is None or not self._ron_allowed(p, tile, scored):
-            return
-        if not meets_threshold(scored, p.pass_count, self._is_concealed(p), p.has_declared_wait):
-            return
-        p.missed_ron_score = max(p.missed_ron_score or 0, scored.total_score)
-        p.missed_ron_tiles.add(tile)
+        basic = score_hand(p.hand, p.calls, tile, WinFlags())
+        if basic is not None:
+            p.missed_ron_score = basic.total_score
+            p.missed_ron_tiles.add(tile)
 
     def _claim_win_flags(self, seat: int, from_seat: int) -> WinFlags:
         """Flags applicable to a discard win, including first/final turns."""
@@ -1547,9 +1550,13 @@ class GameState:
         scored = score_hand(hand if hand is not None else p.hand, p.calls, tile, flags)
         if scored is None:
             return 0, False
+        if not self_drawn and p.has_declared_wait and p.missed_ron_score is not None:
+            basic = score_hand(hand if hand is not None else p.hand, p.calls, tile, WinFlags())
+        else:
+            basic = scored
         return scored.total_score, (meets_threshold(
             scored, p.pass_count, concealed, p.has_declared_wait)
-            and (self_drawn or self._ron_allowed(p, tile, scored)))
+            and (self_drawn or (basic is not None and self._ron_allowed(p, tile, basic))))
 
     def _tenpai_details(self, p: PlayerState) -> dict | None:
         """Wait-by-wait payout/threshold details for the current concealed hand."""

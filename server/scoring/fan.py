@@ -11,11 +11,14 @@ Handles fan detection and scoring based on hand explanations.
 import csv
 import os
 from typing import List, Dict, Optional, Set, Tuple
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections import Counter
 from scoring.parsing import (
     HandExplanation, Group, Tile, TileType, ParsedHand,
 )
+
+
+MANGAN = 2000
 
 
 @dataclass
@@ -85,7 +88,7 @@ def load_fans_from_csv(filepath: str = None) -> Dict[int, Fan]:
 
                         fan = Fan(
                             id=int(row['id']),
-                            is_excellence=row.get('is_excellence', '').upper() == 'TRUE',
+                            is_excellence=int(row['value']) >= MANGAN,
                             value=int(row.get('value', 0)),
                             name_e=row.get('name_e', ''),
                             name_c=row.get('name_c', ''),
@@ -1947,13 +1950,11 @@ FAN_CHECKERS = {
     112: check_112_blessing_of_earth,
     113: check_113_all_green,
     114: check_114_all_terminals,
-    115: check_115_extended_pure_four_consecutive_triplets,
     116: check_116_four_consecutive_triplets,
     117: check_117_four_consecutive_straights,
     118: check_118_two_consecutive_numbers,
     119: check_119_pure_dragon_party,
     120: check_120_twin_straight_dragon_party,
-    121: check_121_all_waits_thirteen_orphans,
     122: check_122_thirteen_orphans,
     123: check_123_triple_premium_seven_pairs,
     124: check_124_four_concealed_triplets,
@@ -1994,7 +1995,6 @@ FAN_CHECKERS = {
     263: check_263_minor_triple_triplets,
     264: check_264_three_consecutive_triplets,
     265: check_265_mixed_three_consecutive_triplets,
-    266: check_266_minor_four_consecutive_triplets,
 
     # Straight Patterns (301-309)
     301: check_301_mixed_dragon_party,
@@ -2014,6 +2014,8 @@ FAN_CHECKERS = {
     404: check_404_seven_pairs,
     405: check_405_pairs_or_better,
     406: check_406_mirrored_tiles,
+    125: lambda hand: hand.is_self_drawn and check_407_win_after_quad(hand)
+         and '+OQ' in hand.additional_notes.upper(),
     407: check_407_win_after_quad,
     408: check_408_robbing_quad,
     409: check_409_grab_the_moon,
@@ -2030,6 +2032,14 @@ FAN_CHECKERS = {
 # =============================================================================
 # SCORING CALCULATION
 # =============================================================================
+
+# Branches keep the parent ID for catalog progress and historical statistics.
+_BRANCHES = {
+    264: (check_266_minor_four_consecutive_triplets, 1600, '一色小四節高', 'Minor Four Consecutive Triplets'),
+    116: (check_115_extended_pure_four_consecutive_triplets, 5500, '一色小五節高', 'Minor Five Consecutive Triplets'),
+    122: (check_121_all_waits_thirteen_orphans, 3500, '十三幺（十三面聽）', 'Thirteen Orphans (13-sided wait)'),
+}
+
 
 def detect_fans(explanation: HandExplanation, fans: Dict[int, Fan]) -> List[Tuple[int, Fan]]:
     """
@@ -2049,6 +2059,12 @@ def detect_fans(explanation: HandExplanation, fans: Dict[int, Fan]) -> List[Tupl
 
         # Run the checker
         if checker(explanation):
+            branch = _BRANCHES.get(fan_id)
+            if branch and branch[0](explanation):
+                _, value, name_c, name_e = branch
+                fan = replace(fan, value=value, is_excellence=value >= MANGAN,
+                              name_c=name_c, name_e=name_e,
+                              overrides=fan.overrides + ([201] if fan_id == 116 else []))
             achieved.append((fan_id, fan))
 
     return achieved
@@ -2059,13 +2075,15 @@ def apply_overrides(achieved: List[Tuple[int, Fan]], all_overrides: Dict[int, Se
     Remove fans that are overridden by higher-value fans.
     Uses precomputed recursive overrides.
     """
-    achieved_ids = set(fid for fid, _ in achieved)
-
     # Collect all overridden fan IDs
     overridden_ids = set()
     for fan_id, fan in achieved:
         # Add all recursively overridden fans
         overridden_ids.update(all_overrides.get(fan_id, set()))
+        # A branch may suppress additional fans (e.g. a pure flush).
+        for target in set(fan.overrides) - overridden_ids:
+            overridden_ids.add(target)
+            overridden_ids.update(all_overrides.get(target, set()))
 
     # Filter out overridden fans
     return [(fid, fan) for fid, fan in achieved if fid not in overridden_ids]
@@ -2083,7 +2101,7 @@ def calculate_score(explanation: HandExplanation, fans: Dict[int, Fan] = None) -
 
     2. No Excellence Fan:
        - Sum all applicable fans
-       - If sum > 3000, excess is halved (round down to 100)
+       - If sum > 2000, excess is halved (round down to 100)
     """
     if fans is None:
         fans = load_fans_from_csv()
@@ -2155,13 +2173,13 @@ def calculate_score(explanation: HandExplanation, fans: Dict[int, Fan] = None) -
             achieved_results.append(AchievedFan(fan=fan, score=fan.value, is_main=False))
             raw_total += fan.value
 
-        # Apply cap: if > 3000, excess is halved (round down to 100)
-        if raw_total <= 3000:
+        # Apply cap: if > 2000, excess is halved (round down to 100)
+        if raw_total <= MANGAN:
             total = raw_total
         else:
-            excess = raw_total - 3000
+            excess = raw_total - MANGAN
             halved_excess = (excess // 2) // 100 * 100
-            total = 3000 + halved_excess
+            total = MANGAN + halved_excess
 
         return ScoringResult(
             explanation=explanation,

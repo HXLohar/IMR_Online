@@ -19,6 +19,8 @@ class Element {
   }
   insertBefore(child, before) { const i = this.children.indexOf(before); this.children.splice(i < 0 ? this.children.length : i, 0, child) }
   replaceChildren() { this.children = [] }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
+  scrollIntoView() {}
   addEventListener(_, callback) { this.click = callback }
   get childElementCount() { return this.children.length }
   get firstElementChild() { return this.children[0] ?? null }
@@ -76,4 +78,66 @@ assert.equal(menu.hidden, true)
 store.turnId = 2
 vm.runInContext('renderActionMenu()', context)
 assert.equal(menu.hidden, false, 'dismissal resets for the next turn')
-console.log('Action menu checks passed')
+// Drive the actual keyboard handler against the same menu as mouse interactions.
+Object.assign(context, {
+  HTMLInputElement: class {}, HTMLTextAreaElement: class {},
+  send: msg => sent.push([msg.action]), discard: tile => sent.push(['discard', tile]),
+  sendTsumo: () => sent.push(['tsumo']), shortcutDiscardTiles: () => ['7b'],
+})
+let keydown
+context.document.addEventListener = (_, cb) => { keydown = cb }
+const shortcuts = source.slice(source.indexOf('export function initKeyboardShortcuts')).replace('export ', '')
+vm.runInContext(ts.transpileModule(shortcuts + '\ninitKeyboardShortcuts(() => {})',
+  { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context)
+const press = key => keydown({ key, code: key === ' ' ? 'Space' : key, preventDefault() {} })
+const drawMenu = () => vm.runInContext('renderActionMenu()', context)
+sent.length = 0
+press('Enter')
+assert.equal(sent.length, 0)
+press('2')
+drawMenu()
+press('Enter')
+assert.deepEqual(sent.pop(), ['concealed_quad_declare', '2b'])
+store.currentSeat = 1
+store.myTurnOptions = []
+store.claimOptions = ['straight_call', 'triplet_call', 'skip']
+store.claimWindowId = 1
+drawMenu()
+press('Enter')
+assert.equal(sent.length, 0)
+press('4')
+assert.equal(menu.querySelectorAll('.keyboard-selected').length, 1)
+press('Enter')
+assert.equal(sent.pop()[0], 'triplet_call')
+store.claimOptions.push('win')
+drawMenu()
+press('1')
+press('Enter')
+assert.equal(sent.pop()[0], 'win')
+store.claimWindowId++
+store.claimOptions = ['triplet_call', 'skip']
+drawMenu()
+press('Enter')
+assert.equal(sent.pop()[0], 'triplet_call')
+store.claimOptions = []
+store.currentSeat = 0
+store.drawnTile = '3b'
+store.myTurnOptions = ['discard', 'redraw', 'upgraded_quad_declare', 'tsumo']
+drawMenu()
+press('Enter')
+assert.deepEqual(sent.pop(), ['tsumo'])
+press(' ')
+assert.deepEqual(sent.pop(), ['upgraded_quad_declare', '3b'])
+store.drawnTile = '5b'
+press(' ')
+assert.deepEqual(sent.pop(), ['redraw'])
+store.myTurnOptions = ['discard']
+drawMenu()
+press(' ')
+assert.deepEqual(sent.pop(), ['discard', '5b'])
+store.drawnTile = null
+press(' ')
+assert.equal(sent.length, 0)
+press('1')
+assert.deepEqual(sent.pop(), ['discard', '7b'])
+console.log('Action menu and keyboard checks passed')

@@ -344,7 +344,7 @@ def main() -> None:
         parser.error('--per-fan must be positive')
     if args.output.exists() and not args.force:
         parser.error(f'{args.output} already exists; use --force to replace it')
-    special = {111, 112, 407, 408, 409, 411, 412}
+    special = {111, 112, 125, 407, 408, 409, 411, 412}
     fan_ids = [fan_id for fan_id in example_rows() if not args.exclude_special or fan_id not in special]
     dataset = generate_by_fan(args.per_fan, args.seed, fan_ids,
                               allow_repeats=args.repeats == 'allow', match_stage=args.match_stage)

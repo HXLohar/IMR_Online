@@ -181,7 +181,16 @@ function getStraightCallOptions(hand: string[], claimTile: string): string[][] {
   return options
 }
 
+let meldSelection = ''
+let meldWindow = ''
+
 function renderActionMenu(): void {
+  const key = store.claimOptions.length
+    ? `claim:${store.claimWindowId}:${store.claimTile}`
+    : `turn:${store.turnId}`
+  if (key !== meldWindow) meldSelection = ''
+  meldWindow = key
+  let number = 0
   const menu = el('action-menu')
   menu.replaceChildren()
   const parent = document.querySelector('#player-area > .player-info')
@@ -191,7 +200,9 @@ function renderActionMenu(): void {
   document.querySelector('.table-surface')?.classList.remove('has-meld-options')
   const pending = _autoWinTimer !== null
   const add = (label: string, tiles: string[], action: () => void, enabled = !pending) => {
-    const button = makeActionChoiceButton(label, tiles, action)
+    const button = makeActionChoiceButton(`${++number}. ${label}`, tiles, action)
+    button.value = `${label}:${tiles.join(',')}`
+    button.classList.toggle('keyboard-selected', button.value === meldSelection)
     button.disabled = !enabled
     button.classList.toggle('highlight', enabled)
     menu.appendChild(button)
@@ -222,6 +233,7 @@ function renderActionMenu(): void {
       renderControls()
     }, 'menu-cancel'))
   }
+  if (!number) meldSelection = ''
   menu.hidden = !menu.childElementCount
   if (!menu.hidden) {
     const choices = document.createElement('div')
@@ -514,7 +526,7 @@ function makeHandClickable(): void {
       if (tile && store.myTurnOptions.includes('discard')) discard(tile.dataset.tile ?? '')
     })
     handEl.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return
+      if (event.key !== 'Enter' || !el('action-menu').hidden) return
       const tile = handTileFromEvent(handEl, event)
       if (!tile) return
       event.preventDefault()
@@ -565,19 +577,46 @@ export function initKeyboardShortcuts(render: () => void): void {
   document.addEventListener('keydown', (e) => {
     if ((el('fans-box') as HTMLDialogElement).open) return
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
-    if (!store.myTurnOptions.length || store.currentSeat !== store.mySeat) return
-    if (store.declareWaitMode) return
-    if (_autoWinTimer !== null) return
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || store.declareWaitMode) return
+    const ownTurn = store.currentSeat === store.mySeat && store.myTurnOptions.length > 0
+    if (!store.claimOptions.length && !ownTurn) return
 
+    const menu = el('action-menu')
+    const melds = Array.from(menu.querySelectorAll<HTMLButtonElement>('.tile-choice')).filter(btn => !btn.disabled)
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      if (e.repeat) return
+      const win = menu.querySelector<HTMLButtonElement>('.win-choice')
+      if (win) win.click()
+      else if (melds.length === 1) melds[0].click()
+      else melds.find(btn => btn.value === meldSelection)?.click()
+      return
+    }
+    if (melds.length && /^[0-9]$/.test(e.key)) {
+      e.preventDefault()
+      const selected = melds[Number(e.key) - 1]
+      if (!selected) return
+      meldSelection = selected.value
+      for (const btn of melds) btn.classList.toggle('keyboard-selected', btn === selected)
+      selected.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      return
+    }
     if (e.code === 'Space') {
       e.preventDefault()
-      if (!store.myTurnOptions.includes('discard')) return
       const tile = store.drawnTile
-      if (!tile) return
-      discard(tile)
+      if (e.repeat || !ownTurn || store.claimOptions.length || !tile || _autoWinTimer !== null) return
+      if (store.myTurnOptions.includes('upgraded_quad_declare') && store.upgradedQuadTiles.includes(tile)) {
+        sendQuad('upgraded_quad_declare', tile)
+      } else if (store.myTurnOptions.includes('redraw')) {
+        send({ type: 'self_action', action: 'redraw', turn_id: store.turnId ?? undefined })
+        store.myTurnOptions = []
+      } else if (store.myTurnOptions.includes('discard')) {
+        discard(tile)
+      }
       render()
       return
     }
+    if (!ownTurn || store.claimOptions.length || _autoWinTimer !== null || e.repeat) return
 
     const shortcutIndex = '1234567890qwe'.indexOf(e.key.toLowerCase())
     if (shortcutIndex >= 0) {

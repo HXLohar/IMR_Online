@@ -38,13 +38,13 @@ def test_equal_score_blocked_but_higher_score_allowed(game):
     assert all(game._win_meets_threshold(0, T(t), 1) for t in ('3b', '6b', '9b'))
     miss(game, '3b')
     p = game.players[0]
-    assert p.missed_ron_score == 200
+    assert p.missed_ron_score == 100
     assert p.missed_ron_tiles == {T('3b')}
     assert not game._win_meets_threshold(0, T('3b'), 1)
     assert not game._win_meets_threshold(0, T('6b'), 1)
     assert game._win_meets_threshold(0, T('9b'), 1)
     miss(game, '9b')
-    assert p.missed_ron_score == 500
+    assert p.missed_ron_score == 400
     assert p.missed_ron_tiles == {T('3b'), T('9b')}
     assert not any(game._win_meets_threshold(0, T(t), 1) for t in ('3b', '6b', '9b'))
 
@@ -62,7 +62,7 @@ def test_circumstantial_bonus_does_not_raise_missed_ron_score(game, last_tile, r
     game.wall = SimpleNamespace(remaining=lambda: 0 if last_tile else 20)
     game._pending_robbing_quad = robbing_quad
     miss(game, '3b')
-    assert game.players[0].missed_ron_score == 200
+    assert game.players[0].missed_ron_score == 100
     assert not game._win_meets_threshold(0, T('6b'), 1)
     game._pending_robbing_quad = False
     game.wall = SimpleNamespace(remaining=lambda: 20)
@@ -70,16 +70,18 @@ def test_circumstantial_bonus_does_not_raise_missed_ron_score(game, last_tile, r
 
 
 @pytest.mark.parametrize('robbing_quad', [False, True])
-def test_six_nine_dot_wait_below_threshold_cannot_use_last_tile_or_rob_quad(game, robbing_quad):
+def test_six_nine_dot_wait_below_threshold_can_use_last_tile_or_rob_quad(game, robbing_quad):
     p = game.players[0]
     p.hand = tiles('123b456b111cEE78d')
     p.has_declared_wait = False
     assert not game._win_meets_threshold(0, T('6d'), 1)
     miss(game, '6d')
     assert p.missed_ron_score is None  # no legal ron was available
-    game.wall = SimpleNamespace(remaining=lambda: 0)
+    game.wall = SimpleNamespace(remaining=lambda: 20 if robbing_quad else 0)
     game._pending_robbing_quad = robbing_quad
-    assert not game._win_meets_threshold(0, T('9d'), 1)
+    assert game._win_meets_threshold(0, T('9d'), 1)
+    miss(game, '9d')
+    assert p.missed_ron_score == 100
     p.draw(T('9d'))
     game._turn_flags = WinFlags(self_drawn=True, last_tile=True)
     assert game._win_meets_threshold(0, T('9d'))
@@ -118,7 +120,7 @@ def test_unoffered_win_is_not_recorded(game):
 def test_meld_instead_of_offered_win_records_miss(game):
     game._do_call = AsyncMock()
     miss(game, '3b', 'triplet_call')
-    assert game.players[0].missed_ron_score == 200
+    assert game.players[0].missed_ron_score == 100
     game._do_call.assert_awaited_once()
 
 
@@ -129,7 +131,7 @@ def test_timeout_records_offered_win(game):
     game._claim_options = {0: ['win', 'skip'], 2: ['skip'], 3: ['skip']}
     game.time_cards_remaining = {s: 0 for s in range(4)}
     asyncio.run(game.timeout('claim', game.window_id))
-    assert game.players[0].missed_ron_score == 200
+    assert game.players[0].missed_ron_score == 100
 
 
 @pytest.mark.parametrize('claimed,face_down', [(False, False), (True, False), (False, True)])

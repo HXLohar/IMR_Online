@@ -12,6 +12,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from scoring.api import catalog_fan
 from progression import (ACHIEVEMENT_REWARDS, DAILY_WIN_BONUSES,
                          FIRST_FAN_MULTIPLIERS, fan_level, level_progress)
 
@@ -158,6 +159,19 @@ def init_db() -> None:
         fan_count_columns = {row['name'] for row in conn.execute('PRAGMA table_info(fan_win_counts)')}
         if 'overtime_win_count' not in fan_count_columns:
             conn.execute('ALTER TABLE fan_win_counts ADD COLUMN overtime_win_count INTEGER NOT NULL DEFAULT 0')
+        if not conn.execute("SELECT 1 FROM data_migrations WHERE id='fan_branches_v1'").fetchone():
+            for old, parent in ((266, 264), (115, 116), (121, 122)):
+                conn.execute("""INSERT INTO fan_win_counts (user_id, fan_id, win_count, overtime_win_count)
+                                SELECT user_id, ?, win_count, overtime_win_count FROM fan_win_counts
+                                WHERE fan_id = ? ON CONFLICT(user_id, fan_id) DO UPDATE SET
+                                win_count = win_count + excluded.win_count,
+                                overtime_win_count = overtime_win_count + excluded.overtime_win_count""",
+                             (parent, old))
+                conn.execute("""INSERT OR IGNORE INTO first_won_fans
+                                SELECT user_id, ? FROM first_won_fans WHERE fan_id = ?""", (parent, old))
+                conn.execute('DELETE FROM fan_win_counts WHERE fan_id = ?', (old,))
+                conn.execute('DELETE FROM first_won_fans WHERE fan_id = ?', (old,))
+            conn.execute("INSERT INTO data_migrations VALUES ('fan_branches_v1')")
         if not conn.execute("SELECT 1 FROM data_migrations WHERE id='profile_hand_stats_v1'").fetchone():
             _backfill_profile_hand_stats(conn)
             conn.execute("INSERT INTO data_migrations VALUES ('profile_hand_stats_v1')")
@@ -203,14 +217,17 @@ def award_win(match_id: str, hand_no: int, user_id: int, winner: dict,
             first = conn.execute('INSERT OR IGNORE INTO first_won_fans VALUES (?, ?)',
                                  (user_id, fan['id']))
             if first.rowcount:
-                level = fan_level(fan['base_value'])
+                # Branches share the catalog entry and its one-time reward.
+                parent = catalog_fan(fan['id'])
+                value = parent.value if parent else fan['base_value']
+                level = fan_level(value)
                 multiplier = FIRST_FAN_MULTIPLIERS[level - 1]
-                first_fan_exp = fan['base_value'] * multiplier
+                first_fan_exp = value * multiplier
                 earned += first_fan_exp
                 sources.append({'type': 'first_fan', 'fan_id': fan['id'],
-                                'fan_name': fan.get('name', ''),
-                                'fan_name_e': fan.get('name_e', ''),
-                                'score': fan['base_value'], 'multiplier': multiplier,
+                                'fan_name': parent.name_c if parent else fan.get('name', ''),
+                                'fan_name_e': parent.name_e if parent else fan.get('name_e', ''),
+                                'score': value, 'multiplier': multiplier,
                                 'earned': first_fan_exp})
         conn.execute('UPDATE users SET total_exp = total_exp + ? WHERE id = ?', (earned, user_id))
     return {'earned': earned, 'sources': sources} if include_sources else earned

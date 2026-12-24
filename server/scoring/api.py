@@ -13,7 +13,7 @@ from scoring.parsing import (
     find_all_explanations, validate_hand,
 )
 from scoring.fan import (
-    ScoringResult,
+    Fan, ScoringResult,
     load_fans_from_csv, calculate_score,
 )
 
@@ -34,6 +34,10 @@ def _fans() -> dict:
 # Flags dataclass
 # ---------------------------------------------------------------------------
 
+def catalog_fan(fan_id: int) -> Fan | None:
+    return _fans().get(fan_id)
+
+
 @dataclass
 class WinFlags:
     self_drawn: bool = False
@@ -44,6 +48,7 @@ class WinFlags:
     heavenly: bool = False         # 天和 (+BOH)
     earthly: bool = False          # 地和 (+BOE)
     heavenly_wait: bool = False    # 天聽 (+EW)
+    opening_quad: bool = False     # 槓頭和 (+AQ+OQ)
 
 
 def _build_notes(flags: WinFlags) -> str:
@@ -54,6 +59,8 @@ def _build_notes(flags: WinFlags) -> str:
         parts.append('+DW')
     if flags.after_quad:
         parts.append('+AQ')
+        if flags.opening_quad:
+            parts.append('+OQ')
     if flags.robbing_quad:
         parts.append('+RQ')
     if flags.heavenly:

@@ -26,7 +26,8 @@ def test_levels_and_win_multipliers():
 
 def test_updated_fan_values_match_workbook():
     fans = load_fans_from_csv()
-    expected = {115: 5500, 119: 4500, 262: 1200, 266: 1600,
+    expected = {125: 5500, 119: 4500, 262: 1200, 264: 900, 205: 1500, 255: 1200,
+                124: 2500, 302: 2500, 117: 3500, 116: 4500,
                 301: 1500, 308: 800, 407: 400, 411: 800}
     assert {fan_id: fans[fan_id].value for fan_id in expected} == expected
 
@@ -169,8 +170,8 @@ def test_catalog_and_claim_http_routes(tmp_path, monkeypatch):
             'username': 'catalog_user', 'password': 'long enough password',
         }).json()['user']
         fans = client.get('/api/fans').json()['fans']
-        assert len(fans) == 81
-        assert next(fan for fan in fans if fan['id'] == 266)['level'] == 5
+        assert len(fans) == 79
+        assert next(fan for fan in fans if fan['id'] == 264)['level'] == 4
         example_fan = next(fan for fan in fans if fan['id'] == 103)
         assert example_fan['desc_c'] and example_fan['desc_e']
         assert example_fan['example']['winning_tile'] == '3b'
