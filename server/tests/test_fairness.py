@@ -106,7 +106,8 @@ def test_legacy_counts_are_preserved(database):
 def test_match_announces_commitment_before_dealing_and_preserves_it_on_resume(database):
     broadcasts, sent = [], []
     with db._connect() as conn:
-        conn.executemany('INSERT INTO users VALUES (?, ?, ?, ?)', [(101 + i, f'player{i}', 'unused', 0) for i in range(4)])
+        conn.executemany('INSERT INTO users(id, username, password_hash, created_at) VALUES (?, ?, ?, ?)',
+                         [(101 + i, f'player{i}', 'unused', 0) for i in range(4)])
 
     async def send(uid, message):
         sent.append((uid, message))
