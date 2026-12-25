@@ -64,6 +64,7 @@ export interface GameStore {
   calls: string[]
   river: (string | null)[]
   pass_count: number
+  canDiscardFaceDown?: boolean
   straightTripletCount: number
   hasDeclaredWait: boolean
 

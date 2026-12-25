@@ -28,6 +28,10 @@
 .leaderboard-tiles .call-group { display:flex; }
 .leaderboard-pages { display:flex; justify-content:center; align-items:center; gap:18px; padding-top:18px; }
 .community-dialog button:disabled { opacity:.4; }
+#account-email-status { color:#ff8b8b; line-height:1.5; }
+#account-email-status[data-state=success] { color:#b8dfb1; }
+#fans-box.is-public .fan-win-filter { display:none; }
+#fans-box.is-public .fan-entry { grid-template-columns:minmax(0,1fr) auto; }
 .winning-hand { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
 .winning-hand-completion { display:inline-flex; flex-wrap:nowrap; align-items:center; gap:8px; margin-left:4px; }
 .winning-hand-labels { display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px; max-width:300px; }

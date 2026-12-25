@@ -267,6 +267,7 @@ function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
     hand: (snapshot['your_hand'] as string[]) ?? [], calls: (snapshot['your_calls'] as string[]) ?? [],
     river: (snapshot['your_river'] as (string | null)[]) ?? [], others,
     pass_count: (snapshot['pass_count'] as number) ?? 0,
+    canDiscardFaceDown: snapshot['can_discard_face_down'] as boolean | undefined,
     straightTripletCount: (snapshot['straight_triplet_count'] as number) ?? 0,
     hasDeclaredWait: (snapshot['has_declared_wait'] as boolean) ?? false,
     wallCount: wall?.remaining ?? 0, currentSeat: snapshot['current_seat'] as number,
@@ -630,6 +631,7 @@ function handleMessage(msg: unknown): void {
         tenpaiDetails: parseTenpaiDetails(m['tenpai_details']),
         claimOptions: [],
         pass_count: (m['pass_count'] as number | undefined) ?? store.pass_count,
+        canDiscardFaceDown: m['can_discard_face_down'] as boolean | undefined,
         straightTripletCount: straightTripletCountFrom(m, store.straightTripletCount),
         turnId: (m['turn_id'] as number | undefined) ?? null,
         turnDeadlineAt: (m['deadline_at_ms'] as number | undefined) ?? null,
@@ -707,6 +709,7 @@ function handleMessage(msg: unknown): void {
         claimFromSeat: m['from_seat'] as number,
         myTurnOptions: [],
         pass_count: (m['pass_count'] as number | undefined) ?? store.pass_count,
+        canDiscardFaceDown: m['can_discard_face_down'] as boolean | undefined,
         straightTripletCount: straightTripletCountFrom(m, store.straightTripletCount),
         claimWindowId: m['window_id'] as number,
         claimDeadlineAt: m['deadline_at_ms'] as number,
@@ -800,6 +803,7 @@ function handleMessage(msg: unknown): void {
           claimOptions: [],
           claimTile: null,
           pass_count: (m['pass_count'] as number | undefined) ?? store.pass_count,
+        canDiscardFaceDown: m['can_discard_face_down'] as boolean | undefined,
           straightTripletCount: straightTripletCountFrom(m, store.straightTripletCount + (callType === 'straight_call' || callType === 'triplet_call' ? 1 : 0)),
         })
       } else {
@@ -1871,10 +1875,15 @@ function renderAchievements(): void {
   }
 }
 
+let activeFanPersonalStats = true
+
 function renderFanCatalog(): void {
   const content = ui('fans-content')
   const fansBox = ui('fans-box')
   fansBox.classList.remove('is-detail')
+  fansBox.classList.toggle('is-public', !activeFanPersonalStats)
+  ui('fans-win-filter').closest('label')!.hidden = !activeFanPersonalStats
+  if (!activeFanPersonalStats) activeFanWinFilter = 'all'
   content.replaceChildren()
   const levelFilter = ui('fans-level-filter')
   levelFilter.replaceChildren()
@@ -1933,7 +1942,13 @@ function renderFanCatalog(): void {
       some: fanPlayerPercent(levelStats.some), all: fanPlayerPercent(levelStats.all),
     })
     levelSummary.append(levelCount, population)
-    progress.append(fill, levelName, levelSummary)
+    if (activeFanPersonalStats) {
+      progress.append(fill, levelName, levelSummary)
+    } else {
+      progress.removeAttribute('role')
+      for (const key of ['aria-valuemin', 'aria-valuemax', 'aria-valuenow']) progress.removeAttribute(key)
+      progress.append(levelName)
+    }
     const entries = document.createElement('div')
     entries.className = 'fan-level-entries'
     for (const fan of visibleFans) {
@@ -1951,29 +1966,33 @@ function renderFanCatalog(): void {
       score.className = 'fan-score-tag'
       score.textContent = t('fans.score', { score: profileValue(fan.value) })
       header.append(name)
-      const body = document.createElement('div')
-      body.className = `fan-entry-body ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
-      const count = document.createElement('strong')
-      count.className = `fan-count ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
-      count.textContent = String(fan.count)
-      const breakdown = document.createElement('small')
-      breakdown.className = 'fan-count-breakdown'
-      breakdown.textContent = t('fans.countBreakdown', { regular: regularWins, overtime: overtimeWins })
-      const countLabel = document.createElement('span')
-      countLabel.className = 'fan-count-label'
-      countLabel.textContent = t('fans.winCount')
-      const countHeading = document.createElement('div')
-      countHeading.className = 'fan-count-heading'
-      countHeading.append(count, countLabel)
-      body.append(countHeading, breakdown)
-      const footer = document.createElement('div')
-      footer.className = 'fan-entry-footer'
-      const playerRate = document.createElement('span')
-      playerRate.className = 'fan-player-rate'
-      playerRate.textContent = t('fans.playerRate', { percent: fanPlayerPercent(fan.players) })
-      footer.append(playerRate)
-      body.appendChild(footer)
-      row.append(header, body, score)
+      row.append(header)
+      if (activeFanPersonalStats) {
+        const body = document.createElement('div')
+        body.className = `fan-entry-body ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
+        const count = document.createElement('strong')
+        count.className = `fan-count ${fan.count > 0 ? 'has-wins' : 'no-wins'}`
+        count.textContent = String(fan.count)
+        const breakdown = document.createElement('small')
+        breakdown.className = 'fan-count-breakdown'
+        breakdown.textContent = t('fans.countBreakdown', { regular: regularWins, overtime: overtimeWins })
+        const countLabel = document.createElement('span')
+        countLabel.className = 'fan-count-label'
+        countLabel.textContent = t('fans.winCount')
+        const countHeading = document.createElement('div')
+        countHeading.className = 'fan-count-heading'
+        countHeading.append(count, countLabel)
+        body.append(countHeading, breakdown)
+        const footer = document.createElement('div')
+        footer.className = 'fan-entry-footer'
+        const playerRate = document.createElement('span')
+        playerRate.className = 'fan-player-rate'
+        playerRate.textContent = t('fans.playerRate', { percent: fanPlayerPercent(fan.players) })
+        footer.append(playerRate)
+        body.appendChild(footer)
+        row.append(body)
+      }
+      row.append(score)
       appendFanExplanation(row, fan)
       entries.appendChild(row)
     }
@@ -2076,9 +2095,10 @@ async function toggleCatalog(boxId: 'achievements-box' | 'fans-box'): Promise<vo
       renderAchievements()
     } else {
       const catalog = await api('/api/fans')
+      activeFanPersonalStats = catalog.personal_stats !== false
       activeFans = catalog.fans as FanEntry[]
-      activeFanPlayerCount = catalog.player_count as number
-      activeFanLevelStats = catalog.level_stats as Record<number, FanLevelStats>
+      activeFanPlayerCount = Number(catalog.player_count ?? 0)
+      activeFanLevelStats = (catalog.level_stats ?? {}) as Record<number, FanLevelStats>
       renderFanCatalog()
     }
   } catch {
@@ -2432,6 +2452,7 @@ function openEmailDialog(recovery: boolean, email = ''): void {
   ui('account-email-title').textContent = recovery ? t('email.recover') : t('email.verify')
   ui('account-email-submit').textContent = recovery ? t('email.reset') : t('email.confirm')
   ui('account-email-status').textContent = ''
+  ui('account-email-status').dataset.state = ''
   emailDialog.showModal()
   renderEmailSendButton()
 }
@@ -2442,6 +2463,7 @@ async function submitEmailAction(sendCode: boolean): Promise<void> {
   const code = emailCode.value.trim()
   const status = ui('account-email-status')
   if (!sendCode && !/^[0-9a-f]{8}$/i.test(code)) {
+    status.dataset.state = 'error'
     status.textContent = t('email.invalidCode')
     return
   }
@@ -2461,6 +2483,7 @@ async function submitEmailAction(sendCode: boolean): Promise<void> {
         ...(sendCode ? {} : { code }),
       }),
     })
+    status.dataset.state = 'success'
     if (sendCode) {
       emailRetryAt[recovery ? 'recover' : 'verify'] = Date.now() + 60_000
       status.textContent = recovery ? t('email.recoverySent') : t('email.sent')
@@ -2476,6 +2499,7 @@ async function submitEmailAction(sendCode: boolean): Promise<void> {
       }
     }
   } catch (error) {
+    status.dataset.state = 'error'
     status.textContent = error instanceof Error ? error.message : t('email.failed')
   } finally {
     emailActionPending = false
@@ -2493,4 +2517,4 @@ emailForm.onsubmit = event => {
 }
 
 
-initCommunity()
+initCommunity(() => { void toggleCatalog('fans-box') })

@@ -1,4 +1,4 @@
-import { getLocale, onLocaleChange, formatDateTime, quadTerminology } from './i18n'
+import { getLocale, onLocaleChange, formatDateTime, quadTerminology, t } from './i18n'
 import { renderWinningHand } from './render/winning-hand'
 import './community.css'
 
@@ -6,7 +6,7 @@ const documents = import.meta.glob('./rules/*/*.md', { eager: true, query: '?raw
 const labels = {
   'zh-Hant': ['規則','排行榜','基本規則','報聽','扣打','最大和牌','僅段位對戰','不考慮加時','關閉','排名','玩家','和牌分','達成時間','載入中…','尚無和牌紀錄','讀取失敗，請重試','上一頁','下一頁','重試','和牌分為番種總分，未乘支付倍率。同分先到先得，每頁 20 筆，最多 5 頁。'],
   'zh-Hans': ['规则','排行榜','基本规则','报听','扣打','最大和牌','仅段位对战','不考虑加时','关闭','排名','玩家','和牌分','达成时间','载入中…','尚无和牌记录','读取失败，请重试','上一页','下一页','重试','和牌分为番种总分，未乘支付倍率。同分先到先得，每页 20 条，最多 5 页。'],
-  en: ['Rules','Leaderboard','Basic rules','Declared wait','Face-down discards','Highest scoring hands','Ranked matches only','Exclude overtime','Close','Rank','Player','Hand score','Achieved','Loading…','No winning hands yet','Could not load results. Please retry.','Previous','Next','Retry','Ranked by hand score before payment multipliers. Earlier wins break ties. 20 hands per page, up to 5 pages.'],
+  en: ['Rules','Leaderboard','Basic rules','Declared wait','Discard Face Down (DFD)','Highest scoring hands','Ranked matches only','Exclude overtime','Close','Rank','Player','Hand score','Achieved','Loading…','No winning hands yet','Could not load results. Please retry.','Previous','Next','Retry','Ranked by hand score before payment multipliers. Earlier wins break ties. 20 hands per page, up to 5 pages.'],
 }
 const text = (i: number) => labels[getLocale()][i]
 function button(label: string, action: () => void): HTMLButtonElement {
@@ -29,7 +29,7 @@ function markdown(source: string): HTMLElement {
   return root
 }
 
-export function initCommunity(): void {
+export function initCommunity(openFanCatalog: () => void): void {
   const rules = document.createElement('dialog'), board = document.createElement('dialog')
   rules.id = 'rules-dialog'; board.id = 'leaderboard-dialog'
   rules.className = board.className = 'community-dialog'
@@ -42,6 +42,7 @@ export function initCommunity(): void {
     nav.append(button('',()=>{ drawRules(); open(rules) }), button('',()=>{ open(board); void load() }))
     if (container.id === 'auth-screen') {
       nav.classList.add('auth-community-entry')
+      nav.append(button(t('common.fans'), openFanCatalog))
       document.querySelector('#shell-header .shell-header-inner')!.append(nav)
     } else {
       container.append(nav)
@@ -111,7 +112,7 @@ export function initCommunity(): void {
     } catch {if(token===request){content.textContent=text(15);content.append(button(text(18),()=>void load()))}}
   }
   function locale() {
-    for(const nav of entries){nav.children[0].textContent=text(0);nav.children[1].textContent=text(1)}
+    for(const nav of entries){nav.children[0].textContent=text(0);nav.children[1].textContent=text(1);if(nav.children[2])nav.children[2].textContent=t('common.fans')}
     if(rules.open)drawRules();if(board.open)void load()
   }
   onLocaleChange(locale);locale()

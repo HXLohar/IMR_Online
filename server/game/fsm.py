@@ -406,6 +406,7 @@ class GameState:
             'tenpai_details': self._tenpai_details(player),
             'redraw_eligible': False,
             'pass_count': player.pass_count,
+            'can_discard_face_down': self._can_discard_face_down(player),
             'straight_triplet_count': player.straight_triplet_count,
             'turn_id': self.turn_id,
             'deadline_at_ms': int(self.turn_deadline_at * 1000),
@@ -529,6 +530,7 @@ class GameState:
             'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': 'redraw' in options,
             'pass_count': p.pass_count,
+            'can_discard_face_down': self._can_discard_face_down(p),
             'straight_triplet_count': p.straight_triplet_count,
             'turn_id': self.turn_id,
             'deadline_at_ms': int(self.turn_deadline_at * 1000),
@@ -544,6 +546,16 @@ class GameState:
             if (action.get('action') or action.get('type')) == 'discard':
                 await asyncio.sleep(_bot_delay())
             await self.handle_player_action(seat, action)
+
+    def _can_discard_face_down(self, p: PlayerState) -> bool:
+        if self.wall is None or self.wall.remaining() <= 0:
+            return False
+        holders = {player.seat for player in self.players
+                   if sum(call.call_type in (CallType.QUAD, CallType.CONCEALED_QUAD)
+                          for call in player.calls) >= 4}
+        if len(holders) >= 2 or (holders and p.seat not in holders):
+            return False
+        return can_add_pass(p.pass_count, p.straight_triplet_count)
 
     def _compute_turn_options(self, p: PlayerState, drawn_tile: Tile) -> list[str]:
         options: list[str] = ['discard']
@@ -595,7 +607,7 @@ class GameState:
 
         if act == 'discard':
             tile_str = action.get('tile')
-            face_down = bool(action.get('face_down', False)) and not self._is_overtime_final_turn()
+            face_down = bool(action.get('face_down', False))
             tile = next((t for t in p.hand if tile_to_str(t) == tile_str), None)
             if tile is None:
                 await self.send(seat, {'type': 'error', 'message': f'Tile {tile_str} not in hand'})
@@ -695,6 +707,9 @@ class GameState:
             if not can_add_pass(p.pass_count, p.straight_triplet_count):
                 await self.send(seat, {'type': 'error', 'message': 'Pass/call limit reached'})
                 return
+            if not self._can_discard_face_down(p):
+                await self.send(seat, {'type': 'error', 'message': 'Discard Face Down is not allowed in this position'})
+                return
 
         danger_count = 0
         if face_down and self.achievement_fn:
@@ -718,7 +733,6 @@ class GameState:
         if danger_count >= 2:
             await self.achievement_fn(seat, ['sharp_instinct'] + (['phoenix_escape'] if danger_count == 3 else []))
 
-        face_down = face_down and not self._is_overtime_final_turn()
         await self.broadcast({
             'type': 'discarded',
             'seat': seat,
@@ -1078,6 +1092,7 @@ class GameState:
             'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': False,
             'pass_count': p.pass_count,
+            'can_discard_face_down': self._can_discard_face_down(p),
             'straight_triplet_count': p.straight_triplet_count,
             'turn_id': self.turn_id,
             'deadline_at_ms': int(self.turn_deadline_at * 1000),
@@ -1212,6 +1227,7 @@ class GameState:
             'tenpai_details': self._tenpai_details(p),
             'redraw_eligible': False,
             'pass_count': p.pass_count,
+            'can_discard_face_down': self._can_discard_face_down(p),
             'straight_triplet_count': p.straight_triplet_count,
             'turn_id': self.turn_id,
             'deadline_at_ms': int(self.turn_deadline_at * 1000),
@@ -1622,6 +1638,7 @@ class GameState:
             })
         return {
             'seat': seat,
+            'can_discard_face_down': self._can_discard_face_down(p),
             'hand': [tile_to_str(t) for t in p.hand],
             'calls': [str(c) for c in p.calls],
             'river': [tile_to_str(t) if not fd else None
@@ -1684,6 +1701,7 @@ class GameState:
             'calls': {str(op.seat): [str(c) for c in op.calls] for op in self.players},
             'called_river_tiles': {str(seat): indexes for seat, indexes in self._called_river_tiles.items()},
             'your_seat': seat,
+            'can_discard_face_down': view['can_discard_face_down'],
             'your_hand': [tile_to_str(t) for t in p.hand],
             'your_calls': view['calls'],
             'your_river': view['river'],

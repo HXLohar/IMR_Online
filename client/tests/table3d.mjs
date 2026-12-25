@@ -76,6 +76,25 @@ try {
     return image.width >= face.width && image.height >= face.height
   })
   assert(imageFillsFace)
+  // A completed four-Quad hand blocks others. Four Quads spread across seats do not.
+  await page.evaluate(async () => {
+    const {store}=await import('/src/state/store.ts')
+    store.wallCount=10;store.canDiscardFaceDown=true;store.currentSeat=store.mySeat;store.myTurnOptions=['discard']
+    store.calls=[]
+    const quad='concealed_quad_declare|Previous|-1|[1c1c1c1c]'
+    store.others[0].calls=Array(4).fill(quad);store.others[1].calls=[];store.others[3].calls=[]
+    const {renderControls}=await import('/src/render/controls.ts');renderControls()
+  })
+  assert(await page.locator('.pass-toggle').isDisabled())
+  await page.evaluate(async () => {
+    const {store}=await import('/src/state/store.ts')
+    const quad='concealed_quad_declare|Previous|-1|[1c1c1c1c]'
+    store.calls=[quad];for(const other of Object.values(store.others))other.calls=[quad]
+    const {renderControls}=await import('/src/render/controls.ts');renderControls()
+  })
+  assert(!(await page.locator('.pass-toggle').isDisabled()))
+  await page.evaluate(async()=>{const {store}=await import('/src/state/store.ts');store.wallCount=0;const {renderControls}=await import('/src/render/controls.ts');renderControls()})
+  assert(await page.locator('.pass-toggle').isDisabled())
   await page.evaluate(() => document.querySelector('canvas').dispatchEvent(new Event('webglcontextlost',{cancelable:true})))
   await page.locator('#table-3d.table-flat img').first().waitFor()
   assert.equal(await page.locator('canvas').count(),0)

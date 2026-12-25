@@ -1,3 +1,4 @@
+import { parseCallDisplay } from './call'
 import { store, updateStore } from '../state/store'
 import { send } from '../net/ws'
 import { sortTiles } from '../tiles'
@@ -121,6 +122,10 @@ function clearWaitAutoDiscardTimer(): void {
 }
 
 function canAddPass(): boolean {
+  if (store.canDiscardFaceDown === false || store.wallCount <= 0) return false
+  const holders = [store.mySeat, ...Object.keys(store.others).map(Number)].filter(seat =>
+    (seat === store.mySeat ? store.calls : store.others[seat]?.calls ?? []).filter(call => parseCallDisplay(call).tiles.length === 4).length >= 4)
+  if (holders.length >= 2 || (holders.length === 1 && holders[0] !== store.mySeat)) return false
   return store.pass_count < 2 && store.pass_count + store.straightTripletCount < 3
 }
 
@@ -136,7 +141,7 @@ function discard(tile: string, faceDown = false): void {
   if (declaringWait) {
     send({ type: 'self_action', action: 'declare_wait', tile, turn_id: store.turnId ?? undefined })
   } else {
-    send({ type: 'discard', tile, face_down: faceDown || _passMode, turn_id: store.turnId ?? undefined })
+    send({ type: 'discard', tile, face_down: (faceDown || _passMode) && canAddPass(), turn_id: store.turnId ?? undefined })
   }
   clearSelection()
   store.myTurnOptions = []
@@ -309,6 +314,7 @@ function sendQuad(action: 'concealed_quad_declare' | 'upgraded_quad_declare', ti
 }
 
 export function renderControls(): void {
+  if (!canAddPass()) _passMode = false
   renderActionMenu()
   const hasDecision = store.claimOptions.length > 0 ||
     (store.currentSeat === store.mySeat && store.myTurnOptions.length > 0)

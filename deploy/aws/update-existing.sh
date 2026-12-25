@@ -30,7 +30,7 @@ rollback() {
 }
 trap rollback ERR
 systemctl stop imr
-for file in app.py db.py multiplayer.py leaderboard.py scoring/data/fan.csv; do
+for file in app.py db.py multiplayer.py leaderboard.py game/fsm.py scoring/data/fan.csv; do
     install -o imr -g imr -m 644 "$SOURCE/server/$file" "/opt/imr/server/$file"
 done
 # Keep older hashed chunks so tabs opened before the release can still load them.

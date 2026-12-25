@@ -187,11 +187,19 @@ def fan_example_payload(notation: str) -> dict | None:
 
 @app.get('/api/fans')
 async def get_fans(request: Request):
-    user_id = request_user(request)['id']
+    user = user_from_session(request.cookies.get('imr_session'))
     catalog = load_fans_from_csv()
     levels = {fan.id: fan_level(fan.value) for fan in catalog.values()}
-    stats = fan_catalog_stats(user_id, levels)
-    return {'player_count': stats['player_count'], 'level_stats': stats['level_stats'], 'fans': [
+    if user is None:
+        return {'personal_stats': False, 'fans': [
+            {'id': fan.id, 'name_c': fan.name_c, 'name_e': fan.name_e,
+             'value': fan.value, 'level': levels[fan.id],
+             'desc_c': fan.desc_c, 'desc_e': fan.desc_e, 'hand_format': fan.hand_format,
+             'example': fan_example_payload(fan.examples)}
+            for fan in sorted(catalog.values(), key=lambda fan: (-fan.value, fan.id))
+        ]}
+    stats = fan_catalog_stats(user['id'], levels)
+    return {'personal_stats': True, 'player_count': stats['player_count'], 'level_stats': stats['level_stats'], 'fans': [
         {'id': fan.id, 'name_c': fan.name_c, 'name_e': fan.name_e,
          'value': fan.value, 'level': levels[fan.id], 'count': stats['counts'].get(fan.id, 0),
          'regular_count': stats['regular_counts'].get(fan.id, 0),
