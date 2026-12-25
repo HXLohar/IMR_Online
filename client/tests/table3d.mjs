@@ -29,6 +29,8 @@ try {
     syncTable()
   })
   await page.locator('#table-3d canvas').waitFor()
+  const actionSizes=await page.locator('.battle-actions button:visible').evaluateAll(nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();return [r.width,r.height]}))
+  assert(actionSizes.length>=4 && actionSizes.every(([w,h])=>w===112&&h===36))
   let selectedIndex = 2
   for (const [width,height] of [[1366,768],[1920,1080],[1280,720]]) {
     await page.setViewportSize({width,height})

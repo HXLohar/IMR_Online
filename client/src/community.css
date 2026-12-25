@@ -21,7 +21,22 @@
 #leaderboard-dialog tbody tr:nth-child(even) { border-bottom:1px solid #66887966; }
 .leaderboard-tiles { display:flex; flex-wrap:wrap; align-items:center; gap:3px; margin-bottom:6px; }
 .leaderboard-tiles .tile { width:29px; height:40px; flex:0 0 auto; }
-.leaderboard-tiles .winning { margin-left:10px; outline:1px solid #dac27a; }
+.leaderboard-tiles .winning { outline:1px solid #dac27a; }
 .leaderboard-tiles .call-group { display:flex; }
 .leaderboard-pages { display:flex; justify-content:center; align-items:center; gap:18px; padding-top:18px; }
 .community-dialog button:disabled { opacity:.4; }
+.winning-hand { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.winning-hand-completion { display:inline-flex; flex-wrap:nowrap; align-items:center; gap:8px; margin-left:4px; }
+.winning-hand-labels { display:inline-flex; flex-wrap:wrap; align-items:center; gap:5px; max-width:300px; }
+.winning-hand-labels .result-tag { font-size:12px; padding:4px 8px; }
+#leaderboard-dialog .winning-hand .call-tiles { display:flex; gap:0; }
+#leaderboard-dialog .winning-hand .call-tiles .tile { width:29px; height:40px; flex:0 0 auto; }
+#leaderboard-dialog .winning-hand .call-tiles .claimed-tile { width:40px; height:29px; }
+#leaderboard-dialog .winning-hand .call-tiles .claimed-tile img { width:29px; height:40px; }
+#app { --header-button-width:112px; --header-button-height:36px; }
+#app.shell-mode .shell-user { display:grid; grid-template-columns:auto repeat(3,var(--header-button-width)); grid-template-rows:repeat(2,var(--header-button-height)); gap:6px; order:1; }
+#app.shell-mode .shell-user #lobby-user { grid-row:1 / span 2; grid-column:1; max-width:120px; overflow:hidden; text-overflow:ellipsis; align-self:center; }
+#app .shell-user .community-entry,#app .battle-actions .community-entry { display:contents; }
+#app.shell-mode #language-picker { order:0; }
+#app .shell-user button,#app.game-mode .battle-actions button { box-sizing:border-box; width:var(--header-button-width); min-width:var(--header-button-width); max-width:var(--header-button-width); height:var(--header-button-height); min-height:var(--header-button-height); margin:0; padding:4px 6px; display:inline-flex; align-items:center; justify-content:center; font-size:12px; line-height:1.2; white-space:normal; overflow-wrap:normal; flex:0 0 var(--header-button-width); }
+#app.game-mode .battle-actions { flex-wrap:nowrap; gap:6px; }

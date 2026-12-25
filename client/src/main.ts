@@ -1,3 +1,4 @@
+import { renderWinningHand } from './render/winning-hand'
 import { quadTerminology } from './i18n'
 import { initCommunity } from './community'
 import { layoutRect } from './viewport'
@@ -145,7 +146,6 @@ function showScreen(screen: 'auth' | 'lobby' | 'room' | 'game'): void {
   ui('board').style.display = screen === 'game' ? '' : 'none'
   const profileButton = ui('profile-btn') as HTMLButtonElement
   profileButton.disabled = screen !== 'lobby'
-  ;(ui('achievements-btn') as HTMLButtonElement).disabled = screen !== 'lobby'
   ;(ui('fans-btn') as HTMLButtonElement).disabled = screen !== 'lobby'
   if (screen !== 'lobby') closeLobbyPanels()
   ui('fans-decision').hidden = true
@@ -1652,20 +1652,8 @@ function renderProfileTopWin(win: ProfileWin): HTMLElement {
 
   const main = document.createElement('div')
   main.className = 'profile-top-win-main'
-  const tileRow = document.createElement('div')
-  tileRow.className = 'profile-top-win-tiles result-hand-tiles'
-  const handTiles = [...(win.hand ?? [])]
-  const winningTile = win.winning_tile || handTiles[handTiles.length - 1] || ''
-  const winningIndex = handTiles.lastIndexOf(winningTile)
-  if (winningIndex >= 0) handTiles.splice(winningIndex, 1)
-  for (const tile of sortTiles(handTiles)) tileRow.appendChild(makeTile(tile))
-  for (const call of win.calls ?? []) tileRow.appendChild(renderCall(call, { showSource: false }))
-  if (winningTile) {
-    const plus = document.createElement('span')
-    plus.className = 'result-hand-plus'
-    plus.textContent = '+'
-    tileRow.append(plus, makeTile(winningTile))
-  }
+  const tileRow = renderWinningHand(win)
+  tileRow.classList.add('profile-top-win-tiles')
   main.appendChild(tileRow)
 
   const fanRow = document.createElement('div')
@@ -1697,7 +1685,6 @@ function renderProfileTopWin(win: ProfileWin): HTMLElement {
   const tags = document.createElement('div')
   tags.className = 'profile-top-win-tags'
   if (win.overtime) tags.appendChild(resultTag(t('result.overtime'), 'result-tag-overtime'))
-  tags.appendChild(resultTag(t(win.win_type === 'tsumo' ? 'result.tsumo' : 'result.ron'), 'result-tag-win-type'))
   result.append(score, tags)
 
   row.append(main, result)
@@ -1845,7 +1832,7 @@ function closeLobbyPanels(except?: string): void {
     if (boxId === except) continue
     const dialog = ui(boxId) as HTMLDialogElement
     if (dialog.open) dialog.close()
-    ui(buttonId).setAttribute('aria-expanded', 'false')
+    document.getElementById(buttonId)?.setAttribute('aria-expanded', 'false')
   }
 }
 
@@ -2079,7 +2066,7 @@ async function toggleCatalog(boxId: 'achievements-box' | 'fans-box'): Promise<vo
   } else {
     (box as HTMLDialogElement).close()
   }
-  ui(buttonId).setAttribute('aria-expanded', String(opening))
+  document.getElementById(buttonId)?.setAttribute('aria-expanded', String(opening))
   if (!opening) return
   const content = ui(boxId === 'achievements-box' ? 'achievements-content' : 'fans-content')
   content.textContent = t('profile.loadingReplay')
@@ -2356,9 +2343,7 @@ ui('logout-btn').addEventListener('click', async () => {
 ui('profile-btn').setAttribute('aria-expanded', 'false')
 ui('profile-btn').addEventListener('click', () => void toggleProfileSection())
 ui('profile-collapse-btn').addEventListener('click', () => closeLobbyPanels())
-ui('achievements-btn').setAttribute('aria-expanded', 'false')
 ui('fans-btn').setAttribute('aria-expanded', 'false')
-ui('achievements-btn').addEventListener('click', () => void toggleCatalog('achievements-box'))
 ui('battle-fans').addEventListener('click', () => void toggleCatalog('fans-box'))
 ui('fans-btn').addEventListener('click', () => void toggleCatalog('fans-box'))
 ui('fans-search-form').addEventListener('submit', (event) => {
@@ -2378,7 +2363,7 @@ for (const [boxId, buttonId] of [
 ]) {
   const dialog = ui(boxId) as HTMLDialogElement
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close() })
-  dialog.addEventListener('close', () => ui(buttonId).setAttribute('aria-expanded', 'false'))
+  dialog.addEventListener('close', () => document.getElementById(buttonId)?.setAttribute('aria-expanded', 'false'))
 }
 document.querySelectorAll<HTMLButtonElement>('.match-choice button').forEach(button => {
   button.onclick = () => send({ type: 'queue_join', length: matchLength(button.dataset.length!) })

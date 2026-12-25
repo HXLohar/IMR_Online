@@ -1,6 +1,5 @@
 import { getLocale, onLocaleChange, formatDateTime, quadTerminology } from './i18n'
-import { makeTile } from './render/tile'
-import { renderCall } from './render/call'
+import { renderWinningHand } from './render/winning-hand'
 import './community.css'
 
 const documents = import.meta.glob('./rules/*/*.md', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>
@@ -93,13 +92,7 @@ export function initCommunity(): void {
         const row=document.createElement('tr')
         for(const v of [win.rank,win.username,win.score,formatDateTime(win.achieved_at)]){const td=document.createElement('td');td.textContent=String(v);row.append(td)}
         const details=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=4
-        const tiles=document.createElement('div');tiles.className='leaderboard-tiles'
-        for(const call of win.calls??[])tiles.append(renderCall(call,{showSource:false}))
-        const hand: string[] = [...(win.hand??[])]
-        const winningIndex=hand.lastIndexOf(win.winning_tile)
-        if(winningIndex>=0)hand.splice(winningIndex,1)
-        for(const tile of hand)tiles.append(makeTile(tile))
-        if(win.winning_tile){const last=makeTile(win.winning_tile);last.classList.add('winning');tiles.append(last)}
+        const tiles=renderWinningHand(win);tiles.classList.add('leaderboard-tiles')
         const fans=document.createElement('p');fans.textContent=(win.fans??[]).map((f: {name?:string;name_e?:string})=>getLocale()==='en'?quadTerminology(f.name_e||f.name||''):f.name||f.name_e).join(' · ')
         cell.append(tiles,fans);details.append(cell);tbody.append(row,details)
       }
