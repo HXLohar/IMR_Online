@@ -9,18 +9,18 @@ let disposeActive: (() => void) | undefined
 export function mountTable(host: HTMLElement): { update: () => void; dispose: () => void } {
   disposeActive?.()
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6))
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
   renderer.setClearColor(0x10281f)
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.2
+  renderer.toneMappingExposure = .95
   renderer.domElement.ariaLabel = '3D 麻將牌桌'
   host.append(renderer.domElement)
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(38, 1, .1, 100)
-  scene.add(new THREE.HemisphereLight(0xfff5df, 0x17473d, 1.5))
-  const light = new THREE.DirectionalLight(0xfff6d7, 3)
+  scene.add(new THREE.HemisphereLight(0xfff5df, 0x17473d, 1.1))
+  const light = new THREE.DirectionalLight(0xfff6d7, 2)
   light.position.set(-8, 16, 7)
   light.castShadow = true
   light.shadow.mapSize.set(2048, 2048)
@@ -59,19 +59,25 @@ export function mountTable(host: HTMLElement): { update: () => void; dispose: ()
   const scoreContext = scoreCanvas.getContext('2d')!
   const scoreTexture = new THREE.CanvasTexture(scoreCanvas)
   scoreTexture.colorSpace = THREE.SRGBColorSpace
-  const scoreFace = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({ map: scoreTexture }))
+  scoreTexture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy())
+  const scoreFace = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.8), new THREE.MeshBasicMaterial({ map: scoreTexture, toneMapped: false }))
   scoreFace.rotation.x = -Math.PI / 2; scoreFace.position.y = .048; scene.add(scoreFace)
   function updateScores() {
     const summary = tableSummary(store), ctx = scoreContext
     ctx.fillStyle = '#092b23'; ctx.fillRect(0, 0, 768, 768)
-    ctx.strokeStyle = '#607b5d'; ctx.lineWidth = 3; ctx.strokeRect(125, 125, 518, 518)
+    ctx.strokeStyle = '#607b5d'; ctx.lineWidth = 3; ctx.strokeRect(142, 142, 484, 484)
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    const fitFont = (text: string, largest: number, width: number) => {
+      ctx.font = `bold ${largest}px system-ui`
+      const size = Math.min(largest, largest * width / Math.max(1, ctx.measureText(text).width))
+      ctx.font = `bold ${Math.floor(size)}px system-ui`
+    }
     ctx.fillStyle = store.overtimeActive ? '#ffe19b' : '#f4ead1'
-    ctx.font = 'bold 136px system-ui'; ctx.fillText(summary.remaining, 384, 384)
+    fitFont(summary.remaining, 380, 444); ctx.fillText(summary.remaining, 384, 384)
     for (let i = 0; i < 4; i++) {
       ctx.save(); ctx.translate(384, 384); ctx.rotate(-i * Math.PI / 2)
-      ctx.font = 'bold 56px system-ui'; ctx.fillStyle = i === 0 ? '#f6d887' : '#eee7d1'
-      ctx.fillText(summary.scores[i], 0, 300); ctx.restore()
+      fitFont(summary.scores[i], 132, 508); ctx.fillStyle = i === 0 ? '#f6d887' : '#eee7d1'
+      ctx.fillText(summary.scores[i], 0, 312); ctx.restore()
     }
     scoreTexture.needsUpdate = true
     host.dataset.remaining = summary.remaining
@@ -109,7 +115,9 @@ export function mountTable(host: HTMLElement): { update: () => void; dispose: ()
       // Remove the original PNG outer transparent margin and duplicate black frame.
       if (tile !== null) { texture.repeat.set(.83, .83); texture.offset.set(.085, .085) }
       texture.colorSpace = THREE.SRGBColorSpace
-      mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true })
+      texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy())
+      // Printed ink and UI text retain their original contrast under the table's exposure.
+      mat = new THREE.MeshBasicMaterial({ map: texture, transparent: true, toneMapped: false })
       materials.set(key, mat)
     }
     return mat

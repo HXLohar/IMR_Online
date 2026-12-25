@@ -94,8 +94,8 @@ html:not([data-mobile=true]) .game-mode.table-3d #opp-top { top:12px; left:calc(
 .game-mode.table-3d #hand-area .tile { border:0; border-radius:5px; background:#f2eddb; box-shadow:0 4px 0 #aaa98a,2px 7px 8px #0006; }
 .game-mode.table-3d #hand-area .tile img { width:121%; height:121%; max-width:none; object-fit:fill; flex:none; }
 .flat-scoreboard { position:absolute; left:43%; top:36%; width:14%; height:18%; display:grid; place-items:center; border:3px solid #b6a36d; background:#092b23; color:#f4ead1; }
-.flat-scoreboard b { font-size:24px; }
-.flat-scoreboard span { position:absolute; font-size:12px; }
+.flat-scoreboard b { font-size:clamp(24px,3vw,44px); }
+.flat-scoreboard span { position:absolute; font-size:clamp(12px,1.5vw,22px); }
 .flat-scoreboard .edge-0 { bottom:2px; }
 .flat-scoreboard .edge-1 { right:0; writing-mode:vertical-rl; }
 .flat-scoreboard .edge-2 { top:2px; }
