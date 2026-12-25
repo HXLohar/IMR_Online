@@ -359,8 +359,8 @@
       z-index: -2;
       width: 100%;
       height: 100%;
-      object-fit: cover;
-      object-position: left center;
+      object-fit: contain;
+      object-position: center top;
     }
     .auth-visual-copy {
       max-width: 560px;
@@ -423,6 +423,13 @@
     .auth-actions .primary:hover:not(:disabled) { background: #efd28a; }
     .auth-actions .secondary { color: #dce9df; background: transparent; border: 1px solid #496455; }
     .auth-actions .secondary:hover:not(:disabled) { background: rgba(255,255,255,.06); }
+    .auth-secondary-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
+    .auth-secondary-actions .secondary { box-sizing:border-box; width:100%; min-height:44px; margin:0; padding:10px 6px; color:#dce9df; background:transparent; border:1px solid #496455; border-radius:8px; font:inherit; font-size:13px; }
+    .auth-secondary-actions .secondary:hover:not(:disabled) { background:rgba(255,255,255,.06); }
+    .auth-secondary-actions [hidden] { display:none; }
+    .auth-secondary-actions:has(#forgot-password[hidden]) { grid-template-columns:1fr; }
+    .auth-contact { margin-top:20px; padding-top:16px; border-top:1px solid #385246; font-size:13px; text-align:center; }
+    .auth-contact a { color:#cfc39c; text-decoration:underline; text-underline-offset:3px; }
     .auth-help { color: #80978a; font-size: 12px; line-height: 1.6; margin-top: 22px; }
     #auth-error { margin-top: 14px; line-height: 1.5; }
     @media (max-width: 760px) {
@@ -1597,7 +1604,7 @@
     <div id="status-bar" role="status" aria-live="polite">連接中…</div>
     <section id="auth-screen" class="screen auth-screen">
       <div class="auth-visual">
-        <img src="/auth-hero.png" data-i18n-alt="auth.hero.alt" alt="幾張麻將牌擺放在綠色牌桌上" />
+        <img src="/auth-hero.png?v=20261225-thick" data-i18n-alt="auth.hero.alt" alt="幾張麻將牌擺放在綠色牌桌上" />
         <div class="auth-visual-copy">
           <div class="auth-kicker">IMR ONLINE</div>
           <h2 data-i18n="auth.hero.title">牌局，從這裡開始。</h2>
@@ -1624,12 +1631,15 @@
             </div>
             <div class="auth-actions">
               <button class="primary" type="submit" id="auth-submit" data-i18n="auth.login.submit">登入</button>
-              <button class="secondary" type="button" id="auth-switch" data-i18n="auth.login.switch">建立新帳號</button>
             </div>
           </form>
-          <button id="forgot-password" data-i18n="email.recover" type="button" class="secondary">找回密碼</button>
+          <div class="auth-secondary-actions">
+            <button class="secondary" type="button" id="auth-switch" data-i18n="auth.login.switch">建立新帳號</button>
+            <button id="forgot-password" data-i18n="email.recover" type="button" class="secondary">找回密碼</button>
+          </div>
           <div id="auth-error" role="alert" aria-live="polite"></div>
           <p class="auth-help" data-i18n="auth.help">帳號僅能使用英文字母、數字、底線與連字號。</p>
+          <p class="auth-contact"><a href="mailto:contact@imr-online.com">contact@imr-online.com</a></p>
         </div>
       </div>
     </section>

@@ -40,7 +40,13 @@ export function initCommunity(): void {
   for (const container of document.querySelectorAll<HTMLElement>('.shell-user, .battle-actions, #auth-screen')) {
     const nav = document.createElement('nav'); nav.className = 'community-entry'; nav.ariaLabel = 'IMR'
     nav.append(button('',()=>{ drawRules(); open(rules) }), button('',()=>{ open(board); void load() }))
-    container.append(nav); entries.push(nav)
+    if (container.id === 'auth-screen') {
+      nav.classList.add('auth-community-entry')
+      document.querySelector('#shell-header .shell-header-inner')!.append(nav)
+    } else {
+      container.append(nav)
+    }
+    entries.push(nav)
   }
   function heading(dialog: HTMLDialogElement, title: string) {
     const header = document.createElement('header'), h = document.createElement('h2')

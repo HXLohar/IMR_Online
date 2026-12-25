@@ -1,5 +1,8 @@
 .community-entry { display:flex; align-items:center; gap:6px; }
-#auth-screen > .community-entry { justify-content:center; padding:12px; grid-column:1/-1; }
+.auth-community-entry { display:none; }
+#app.auth-mode #shell-header .auth-community-entry { display:flex; gap:6px; }
+#app.auth-mode #shell-header .shell-header-inner { width:auto; min-height:0; padding:8px; gap:8px; }
+#app.auth-mode .auth-community-entry button { width:112px; height:36px; margin:0; padding:4px 6px; font-size:12px; }
 .community-entry button { padding:6px 12px; border:1px solid #668879; background:#123d30; border-radius:7px; color:#eee9cc; white-space:nowrap; }
 .community-dialog { color:#e8eee6; background:#0e2f26; border:1px solid #75886b; border-radius:12px; padding:20px 24px; width:min(900px,92vw); max-height:88dvh; margin:auto; overflow:auto; box-shadow:0 20px 60px #0008; }
 .community-dialog::backdrop { background:#0008; }

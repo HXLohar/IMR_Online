@@ -17,7 +17,7 @@ try {
   await page.goto('http://localhost:5189')
   page.setDefaultTimeout(5000)
   await page.evaluate(async()=>{const {setLocale}=await import('/src/i18n.ts');setLocale('zh-Hant')})
-  await page.locator('#auth-screen .community-entry button').first().click()
+  await page.locator('.auth-community-entry button').first().click()
   await page.getByRole('tab',{name:'報聽',exact:true}).click()
   assert((await page.locator('#rules-panel').textContent()).includes('100 分'))
   await page.getByRole('tab',{name:'扣打',exact:true}).click()
