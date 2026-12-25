@@ -1,0 +1,15 @@
+:root { --view-w:100vw; --view-h:100dvh; }
+html[data-mobile=true] { position:fixed; inset:0; width:100%; height:100%; overflow:hidden; }
+html[data-mobile=true] body { position:absolute; left:var(--view-left); top:var(--view-top); width:var(--view-w); height:var(--view-h); min-height:0; overflow:auto; margin:0; box-sizing:border-box; }
+html[data-rotated=true] body { transform-origin:0 0; transform:translateX(var(--physical-w)) rotate(90deg); }
+html[data-mobile=true] dialog { max-width:calc(var(--view-w) - 32px); max-height:calc(var(--view-h) - 24px); overflow:auto; }
+html[data-rotated=true] dialog:modal { position:fixed; inset:auto; top:50%; left:50%; width:min(600px,calc(var(--view-w) - 32px)); max-width:none; max-height:calc(var(--view-h) - 24px); margin:0; transform:translate(-50%,-50%) rotate(90deg); transform-origin:center; }
+html[data-mobile=true] #result-overlay { position:absolute; inset:0; width:var(--view-w); height:var(--view-h); }
+html[data-mobile=true] #result-box { width:calc(var(--view-w) - 24px); max-height:calc(var(--view-h) - 16px); padding:12px 18px; }
+#result-box { display:flex; flex-direction:column; overflow:hidden; }
+#result-body { overflow-y:auto; min-height:0; padding-bottom:12px; }
+.result-actions { flex-shrink:0; position:relative; padding-top:10px; }
+html[data-mobile=true] #result-box h2 { margin-bottom:6px; }
+html[data-mobile=true] .result-diagram { height:200px; flex-shrink:0; }
+html[data-mobile=true] button { touch-action:manipulation; }
+html[data-mobile=true] .shell-panel, html[data-mobile=true] #app:not(.game-mode) { max-width:100%; box-sizing:border-box; }

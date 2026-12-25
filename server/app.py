@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -201,6 +201,12 @@ async def get_fans(request: Request):
          'example': fan_example_payload(fan.examples)}
         for fan in sorted(catalog.values(), key=lambda fan: (-fan.value, fan.id))
     ]}
+
+
+@app.get('/api/leaderboard/winning-hands')
+def winning_hands(page: int = Query(1, ge=1, le=5), ranked_only: bool = False, exclude_overtime: bool = False):
+    from db import winning_hands_leaderboard
+    return winning_hands_leaderboard(page, ranked_only, exclude_overtime)
 
 
 @app.get('/api/achievements')

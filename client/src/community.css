@@ -1,0 +1,27 @@
+.community-entry { display:flex; align-items:center; gap:6px; }
+#auth-screen > .community-entry { justify-content:center; padding:12px; grid-column:1/-1; }
+.community-entry button { padding:6px 12px; border:1px solid #668879; background:#123d30; border-radius:7px; color:#eee9cc; white-space:nowrap; }
+.community-dialog { color:#e8eee6; background:#0e2f26; border:1px solid #75886b; border-radius:12px; padding:20px 24px; width:min(900px,92vw); max-height:88dvh; margin:auto; overflow:auto; box-shadow:0 20px 60px #0008; }
+.community-dialog::backdrop { background:#0008; }
+.community-dialog > header { display:flex; justify-content:space-between; align-items:center; gap:24px; margin-bottom:14px; }
+.community-dialog h2 { font-size:23px; }
+.community-dialog button { color:#e8eee6; background:#254e3e; border:1px solid #57775f; border-radius:6px; padding:8px 14px; }
+.community-dialog [role=tablist] { display:flex; gap:8px; margin-bottom:18px; border-bottom:1px solid #57775f; padding-bottom:10px; }
+.community-dialog [aria-selected=true] { background:#c6ae70; color:#182f24; }
+.rules-copy { line-height:1.9; }
+.rules-copy h2,.rules-copy h3,.rules-copy h4 { margin:18px 0 8px; color:#ead59b; }
+.rules-copy p,.rules-copy ul { margin:10px 0; }
+.rules-copy ul { padding-left:24px; }
+.leaderboard-filters { display:flex; gap:24px; flex-wrap:wrap; margin-bottom:12px; }
+.leaderboard-filters label { display:flex; align-items:center; gap:8px; }
+.leaderboard-filters input { width:18px; height:18px; accent-color:#c6ae70; }
+#leaderboard-dialog table { width:100%; border-collapse:collapse; margin-top:18px; }
+#leaderboard-dialog th,#leaderboard-dialog td { text-align:left; padding:10px 8px; }
+#leaderboard-dialog th { color:#ead59b; border-bottom:1px solid #668879; }
+#leaderboard-dialog tbody tr:nth-child(even) { border-bottom:1px solid #66887966; }
+.leaderboard-tiles { display:flex; flex-wrap:wrap; align-items:center; gap:3px; margin-bottom:6px; }
+.leaderboard-tiles .tile { width:29px; height:40px; flex:0 0 auto; }
+.leaderboard-tiles .winning { margin-left:10px; outline:1px solid #dac27a; }
+.leaderboard-tiles .call-group { display:flex; }
+.leaderboard-pages { display:flex; justify-content:center; align-items:center; gap:18px; padding-top:18px; }
+.community-dialog button:disabled { opacity:.4; }

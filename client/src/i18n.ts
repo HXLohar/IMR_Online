@@ -1115,12 +1115,12 @@ const en: LocaleCatalog = {
   'profile.samplesNote': 'Each sample has one human player and three bots. They do not affect EXP, Rating, fan records, achievements, or match statistics, and are not saved to match history.',
   'profile.sample.doubleRon.title': 'Double Win by Discard',
   'profile.sample.doubleRon.desc': 'Previous and next players wait on Red Dragon with seven pairs; discard Red Dragon.',
-  'profile.sample.quadLastTile.title': 'Kong bloom + last tile',
-  'profile.sample.quadLastTile.desc': 'One live tile remains; kong Green Dragon, draw White Dragon, and win.',
+  'profile.sample.quadLastTile.title': 'Quad bloom + last tile',
+  'profile.sample.quadLastTile.desc': 'One live tile remains; quad Green Dragon, draw White Dragon, and win.',
   'profile.sample.passA.title': 'Waiting hand after face-down discards A',
   'profile.sample.passA.desc': 'Closed and no waiting hand after two face-down discards; opposite player has a waiting hand and the wall is empty.',
   'profile.sample.passB.title': 'Waiting hand after face-down discards B',
-  'profile.sample.passB.desc': 'Call 345 dots and kong 8 bamboo; no waiting hand after two face-down discards, while previous and next players have waiting hands and the wall is empty.',
+  'profile.sample.passB.desc': 'Call 345 dots and quad 8 bamboo; no waiting hand after two face-down discards, while previous and next players have waiting hands and the wall is empty.',
   'fans.title': 'Scoring patterns',
   'fans.search': 'Search',
   'fans.searchPlaceholder': 'Search pattern names in English or Chinese',
@@ -1210,6 +1210,11 @@ export function resolveMessage(value: string | LocalizedMessage): string {
 
 export function getLocale(): Locale {
   return locale
+}
+
+// Normalize English names in previously saved match records as well as new labels.
+export function quadTerminology(value: string): string {
+  return value.replace(/\b(kongs?|kans?)\b/gi, word => /s$/i.test(word) ? 'Quads' : 'Quad')
 }
 
 export function setLocale(next: Locale): void {

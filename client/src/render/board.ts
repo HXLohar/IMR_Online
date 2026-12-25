@@ -189,10 +189,8 @@ function renderRiver(seat: number, riverId: string): void {
     tiles.appendChild(tileEl)
   })
 
-  // Long rivers grow instead of scrolling: our river and the opposite river
-  // grow away from the table centre (4th row), while side rivers widen so the
-  // rotated 6th row is not clipped.
-  const columns = riverId === 'river-0' || riverId === 'river-2' ? 7 : 6
+  // Every river uses six columns; long rivers grow away from the centre.
+  const columns = 6
   const rows = Math.ceil(river.length / columns)
   const isLong = riverId === 'river-0' || riverId === 'river-2' ? rows > 3 : rows > 5
   riverEl.classList.toggle('is-long', isLong)
@@ -251,7 +249,7 @@ function renderPlayerInfo(section: HTMLElement, seat: number, relation: string):
   if (!player) { details.textContent = relation; return }
   const connection = player.is_bot || player.connected !== false ? t('board.playerConnected') : t('board.playerOffline')
   const wind = t(windKeys[(seat - store.dealer + 4) % 4])
-  details.textContent = t('board.playerMeta', { wind, relation, score: player.score ?? 0, connection })
+  details.textContent = `${wind}（${relation}） · ${connection}`
 }
 
 function seatLabel(seat: number): string {

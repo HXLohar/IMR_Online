@@ -9,10 +9,17 @@
     "test:fairness": "node tests/fairness.mjs",
     "test:board-editor": "node tests/board-editor.mjs",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:table3d": "node tests/table3d.mjs",
+    "test:community": "node tests/community.mjs"
   },
   "devDependencies": {
+    "@types/three": "^0.188.0",
+    "playwright": "^1.66.1",
     "typescript": "^5.4.0",
     "vite": "^5.2.0"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
   }
 }

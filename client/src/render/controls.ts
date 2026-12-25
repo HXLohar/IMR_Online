@@ -521,7 +521,7 @@ function makeHandClickable(): void {
       syncHandSelection(handEl, tile)
     })
     handEl.addEventListener('dblclick', (event) => {
-      if (store.declareWaitMode) return
+      if (store.declareWaitMode || document.documentElement.dataset.mobile === 'true') return
       const tile = handTileFromEvent(handEl, event)
       if (tile && store.myTurnOptions.includes('discard')) discard(tile.dataset.tile ?? '')
     })

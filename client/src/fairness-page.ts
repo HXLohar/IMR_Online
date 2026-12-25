@@ -1,3 +1,4 @@
+import './viewport'
 import { FAIRNESS_VERSION, generateWall, parseContext, type FairnessContext, type FairnessPlayer } from './fairness-algorithm'
 import { applyTranslations, windKeys, formatDateTime, getLocale, onLocaleChange, setLocale, t } from './i18n'
 import { makeTile } from './render/tile'

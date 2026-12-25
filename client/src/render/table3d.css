@@ -1,0 +1,102 @@
+body.game-mode { display:block; overflow:hidden; background:#081e19; }
+#app.game-mode { position:relative; top:0; left:0; width:100%; height:var(--view-h); max-width:none; padding:6px 12px; transform:none; overflow:hidden; }
+.game-mode #board { height:100%; min-height:0; }
+.game-mode .battle-topbar { min-height:38px; height:38px; gap:8px; flex-shrink:0; }
+.game-mode .battle-logo { width:100px; max-height:34px; object-fit:contain; }
+.game-mode .battle-meta { font-size:12px; gap:8px; }
+.game-mode .battle-actions { gap:6px; }
+.game-mode .battle-actions button { min-height:34px; padding:4px 10px; }
+.game-mode .table-surface { position:relative; flex:1; min-height:0; display:block; margin:0; padding:0; overflow:hidden; }
+#table-3d { position:absolute; inset:0 0 162px; z-index:0; border-radius:14px; overflow:hidden; }
+#table-3d canvas { display:block; width:100%; height:100%; }
+.game-mode.table-3d .table-surface > .opponent-row,.game-mode.table-3d .table-surface > .opponent-side { position:absolute; width:150px; padding:5px 8px; min-height:0; height:auto; background:#092c24cf; border-radius:8px; }
+.game-mode.table-3d #opp-top { top:8px; left:calc(50% - 75px); }
+.game-mode.table-3d #opp-left { left:8px; top:24%; }
+.game-mode.table-3d #opp-right { right:8px; top:24%; }
+.game-mode.table-3d .opponent-hand,.game-mode.table-3d .calls-area,.game-mode.table-3d .river-area { display:none!important; }
+.game-mode.table-3d .player-details { font-size:11px; white-space:normal; }
+.game-mode.table-3d #table-center { display:contents; }
+.game-mode.table-3d .table-status { position:absolute; bottom:174px; left:12px; width:auto; max-width:210px; padding:3px 8px; background:#082c25b0; border-radius:8px; pointer-events:none; }
+.game-mode.table-3d .turn-orbit { display:none; }
+.game-mode.table-3d #latest-discard { display:none; }
+.game-mode.table-3d #player-area { position:absolute; inset:auto 0 0; height:156px; min-height:0; display:flex; flex-direction:column; gap:0; padding:4px 8px; border-radius:12px; overflow:visible; }
+.game-mode.table-3d #player-area > .player-info { position:static; display:flex; align-items:center; min-height:24px; gap:10px; padding:0; flex-shrink:0; }
+.game-mode.table-3d #player-area .player-info > .player-details { font-size:11px; }
+.game-mode.table-3d #player-area #battle-preferences { margin-left:auto; }
+.game-mode.table-3d #player-area > #hand-zone { display:block; position:relative; width:100%; flex:1; min-height:0; }
+.game-mode.table-3d #player-area #hand-area { display:flex; justify-content:center; align-items:center; min-height:0; height:76px; padding:7px 64px; overflow:visible; gap:3px; }
+.game-mode.table-3d #hand-area .hand-tiles { display:flex; gap:2px; flex-shrink:0; }
+.game-mode.table-3d #hand-area .tile { width:clamp(30px,calc((var(--view-w) - 190px)/14),48px); flex:0 0 auto; height:auto; aspect-ratio:48/66; transition:transform .12s; }
+.game-mode.table-3d #hand-area .drawn-tile { margin-left:8px; }
+.game-mode.table-3d #hand-area .selected { transform:translateY(-7px); }
+.game-mode.table-3d #hand-deadline { left:4px; bottom:12px; top:auto; font-size:18px; }
+.game-mode.table-3d #time-cards { right:0; bottom:5px; }
+.game-mode.table-3d #tenpai-hand-toggle { top:4px; right:0; left:auto; }
+.game-mode.table-3d #controls { display:flex; flex-wrap:nowrap; justify-content:center; gap:6px; min-height:36px; flex-shrink:0; padding:0; overflow:visible; }
+.game-mode.table-3d #controls button { min-height:36px; padding:4px 14px; font-size:14px; }
+.game-mode.table-3d #action-menu { position:absolute; left:50%; top:auto; bottom:155px; transform:translateX(-50%); width:min(540px,90%); max-height:calc(var(--view-h) - 180px); overflow:auto; z-index:20; }
+.game-mode.table-3d #declare-wait-panel { position:absolute; bottom:152px; left:10%; width:80%; max-height:calc(var(--view-h) - 170px); overflow:auto; z-index:22; }
+.game-mode.table-3d #tenpai-info-panel { z-index:25; }
+.game-mode.table-3d #hand-area .arriving { animation:tile-arrive .18s ease-out; }
+@keyframes tile-arrive { from { transform:translateX(16px); opacity:.3; } to { transform:none; opacity:1; } }
+@media (prefers-reduced-motion:reduce) { .game-mode.table-3d #hand-area .drawn-tile { animation:none; } }
+html[data-mobile=true] .game-mode.table-3d #controls button { min-height:44px; }
+html[data-mobile=true] .game-mode.table-3d #player-area { height:156px; }
+html[data-mobile=true] .game-mode.table-3d #player-area > .player-info .player-details { display:none; }
+html[data-mobile=true] .game-mode.table-3d #hand-area .tile { width:clamp(30px,calc((var(--view-w) - 120px)/14),45px); }
+html[data-mobile=true] .game-mode.table-3d #player-area #hand-area { padding:5px 42px; height:70px; }
+html[data-mobile=true] .game-mode .battle-brand { display:none; }
+html[data-mobile=true] .game-mode.table-3d #opp-top { left:8px; top:6px; }
+html[data-mobile=true] .game-mode.table-3d .opponent-row,html[data-mobile=true] .game-mode.table-3d .opponent-side { width:110px; }
+html[data-mobile=true] .game-mode.table-3d #opp-left { top:38%; }
+html[data-mobile=true] .game-mode.table-3d #opp-right { top:38%; }
+.game-mode > #status-bar { display:none; }
+.game-mode #board { gap:4px; }
+.game-mode .battle-topbar { flex:0 0 38px; padding:0; margin:0; }
+.game-mode .battle-meta { display:flex; flex-direction:row; align-items:center; }
+.game-mode .battle-meta #wall-counter { font-size:14px; }
+.game-mode.table-3d .player-info { display:block; width:auto; min-width:0; grid-template-columns:none; }
+.game-mode.table-3d .player-info .player-name { display:block; width:auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; }
+.game-mode.table-3d .opponent-top .player-info,.game-mode.table-3d .opponent-side .player-info { width:100%; min-width:0; text-align:left; }
+.game-mode.table-3d #battle-preferences button { font-size:11px; min-height:24px; padding:2px 8px; }
+.game-mode.table-3d #controls > button { flex:0 0 auto; }
+.game-mode.table-3d .table-status .current-turn { font-size:12px; }
+/* Desktop table fills the viewport. Our rack is an overlay on the near edge. */
+html:not([data-mobile=true]) .game-mode.table-3d #table-3d { inset:0; }
+html:not([data-mobile=true]) .game-mode.table-3d #player-area { inset:auto 12px 12px; height:110px; padding:0; border:0; background:transparent; box-shadow:none; }
+html:not([data-mobile=true]) .game-mode.table-3d #player-area > .player-info { padding:0; min-height:22px; position:absolute; bottom:0; left:0; right:0; }
+html:not([data-mobile=true]) .game-mode.table-3d #player-area #hand-zone { position:absolute; bottom:22px; left:10%; width:80%; height:85px; }
+html:not([data-mobile=true]) .game-mode.table-3d #player-area #hand-area { height:85px; padding:10px 70px; }
+html:not([data-mobile=true]) .game-mode.table-3d #hand-area .tile { width:clamp(40px,3.8vw,64px); }
+html:not([data-mobile=true]) .game-mode.table-3d #controls { position:absolute; right:12px; bottom:115px; display:flex; flex-wrap:wrap; max-width:50%; justify-content:flex-end; }
+html:not([data-mobile=true]) .game-mode.table-3d #controls button { min-height:42px; padding:8px 18px; background:#153b30ed; border:1px solid #b6aa73; box-shadow:0 3px 12px #0005; }
+html:not([data-mobile=true]) .game-mode.table-3d #controls .discard-action { background:#b7a064; color:#10291e; }
+html:not([data-mobile=true]) .game-mode.table-3d #opp-top { top:12px; left:auto; right:14px; }
+html:not([data-mobile=true]) .game-mode.table-3d #opp-left { top:40%; left:14px; }
+html:not([data-mobile=true]) .game-mode.table-3d #opp-right { top:40%; right:14px; }
+.game-mode.table-3d .opponent-top .player-info,.game-mode.table-3d .opponent-side .player-info { padding:0!important; min-height:0!important; width:100%!important; }
+html:not([data-mobile=true]) .game-mode.table-3d .table-status { left:50%; top:46%; bottom:auto; transform:translate(-50%,-50%); max-width:170px; text-align:center; }
+html:not([data-mobile=true]) .game-mode.table-3d #action-menu { bottom:130px; }
+html:not([data-mobile=true]) .game-mode.table-3d #declare-wait-panel { bottom:135px; }
+html:not([data-mobile=true]) .game-mode.table-3d #hand-zone,html:not([data-mobile=true]) .game-mode.table-3d #hand-area { background:transparent; border:0; box-shadow:none; }
+html:not([data-mobile=true]) .game-mode.table-3d #controls button { flex:0 0 auto; width:auto; min-width:110px; }
+#table-3d.table-flat { background:radial-gradient(ellipse at center,#286449,#114432); }
+#table-3d.table-flat img { position:absolute; width:2%; height:5%; object-fit:fill; border-radius:3px; box-shadow:1px 3px 2px #0005; }
+#table-3d.table-flat img.latest { outline:3px solid #f4cf68; }
+#app.game-mode.table-3d #player-area > .player-info > #action-menu { top:auto; right:16px; left:auto; bottom:130px; transform:none; width:min(620px,75vw); max-height:calc(var(--view-h) - 190px); overflow:auto; }
+#app.game-mode.table-3d #player-area > .player-info > #action-menu button { min-width:72px; min-height:42px; height:auto; font-size:15px; padding:8px 14px; }
+#app.game-mode.table-3d #player-area > .player-info > #action-menu .action-choices { flex-wrap:wrap; }
+#app.game-mode.table-3d #player-area > .player-info > #action-menu .action-choices button { min-height:60px; }
+.game-mode #wall-counter { display:none; }
+.game-mode.table-3d .table-status { display:none; }
+.game-mode.table-3d .table-surface { background:#10281f; border-color:#6c7754; }
+html:not([data-mobile=true]) .game-mode.table-3d #opp-top { top:12px; left:calc(50% - 75px); right:auto; }
+.game-mode.table-3d #hand-area .tile { border:0; border-radius:5px; background:#f2eddb; box-shadow:0 4px 0 #aaa98a,2px 7px 8px #0006; }
+.game-mode.table-3d #hand-area .tile img { width:121%; height:121%; max-width:none; object-fit:fill; flex:none; }
+.flat-scoreboard { position:absolute; left:43%; top:36%; width:14%; height:18%; display:grid; place-items:center; border:3px solid #b6a36d; background:#092b23; color:#f4ead1; }
+.flat-scoreboard b { font-size:24px; }
+.flat-scoreboard span { position:absolute; font-size:12px; }
+.flat-scoreboard .edge-0 { bottom:2px; }
+.flat-scoreboard .edge-1 { right:0; writing-mode:vertical-rl; }
+.flat-scoreboard .edge-2 { top:2px; }
+.flat-scoreboard .edge-3 { left:0; writing-mode:vertical-rl; }

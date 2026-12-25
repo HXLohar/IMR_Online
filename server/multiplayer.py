@@ -142,7 +142,7 @@ class Match:
             asyncio.create_task(self.game.handle_claim(seat, {'claim': claim}))
 
     async def _broadcast(self, msg: dict) -> None:
-        self.replay.append({'scope': 'all', 'message': msg})
+        self.replay.append({'scope': 'all', 'message': msg, 'recorded_at': time.time()})
         await self.broadcast_users(self.user_ids(), msg)
         if msg.get('type') == 'overtime_started':
             for seat in msg.get('spectator_seats', []):

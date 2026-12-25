@@ -1,3 +1,4 @@
+import { layoutRect, landscapePoint } from './viewport'
 import './board-editor.css'
 import { t } from './i18n'
 import { makeTile } from './render/tile'
@@ -363,7 +364,8 @@ seatNames.forEach((name, seat) => {
       const button = (event.target as HTMLElement).closest('.tile-button')
       let index = tilesIn(seat, zone).length
       if (button && row.contains(button)) {
-        const rect = button.getBoundingClientRect()
+        const rect = layoutRect(button)
+        const point = landscapePoint(event.clientX, event.clientY)
         index = Array.from(row.children).indexOf(button)
         if (zone === 'river' && !('tile' in dragged) && dragged.zone === 'river' && dragged.seat === seat) {
           const river = seats[seat].river
@@ -378,8 +380,8 @@ seatNames.forEach((name, seat) => {
         }
         const vertical = seat === 1 || seat === 3
         const secondHalf = vertical
-          ? event.clientY >= rect.top + rect.height / 2
-          : event.clientX >= rect.left + rect.width / 2
+          ? point.y >= rect.top + rect.height / 2
+          : point.x >= rect.left + rect.width / 2
         const reversed = vertical ? seat === 1 : seat === 2
         if (secondHalf !== reversed) index++
       }

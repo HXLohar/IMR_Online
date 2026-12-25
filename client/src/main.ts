@@ -1,3 +1,8 @@
+import { quadTerminology } from './i18n'
+import { initCommunity } from './community'
+import { layoutRect } from './viewport'
+import './render/table3d.css'
+import { syncTable, leaveTable } from './render/table-controller'
 import { simplifiedFanCharacters, matchesFanSearch } from './fan-search'
 import { fanExampleTags } from './fan-example'
 import { connect, onMessage, send } from './net/ws'
@@ -124,18 +129,9 @@ class ApiError extends Error {
 
 function ui(id: string): HTMLElement { return document.getElementById(id)! }
 
-const GAME_SCENE_WIDTH = 1440
-const GAME_SCENE_HEIGHT = 1080
-
-function resizeGameScene(): void {
-  const scale = Math.min(window.innerWidth / GAME_SCENE_WIDTH, window.innerHeight / GAME_SCENE_HEIGHT)
-  document.documentElement.style.setProperty('--game-scale', String(Math.max(0.1, scale)))
-}
-
-window.addEventListener('resize', resizeGameScene)
-resizeGameScene()
 
 function showScreen(screen: 'auth' | 'lobby' | 'room' | 'game'): void {
+  if (screen !== 'game') leaveTable()
   if (screen !== 'lobby') (ui('join-dialog') as HTMLDialogElement).close()
   if (screen === 'game' || screen === 'auth') (ui('fairness-footer') as HTMLDialogElement).close()
   const shellMode = screen === 'lobby' || screen === 'room'
@@ -247,6 +243,7 @@ function showLobby(): void {
 }
 
 function applyMatchSnapshot(snapshot: Record<string, unknown>): void {
+  leaveTable()
   const players = (snapshot['players'] as any[]) ?? []
   const mySeat = snapshot['your_seat'] as number
   const others: typeof store.others = {}
@@ -1329,14 +1326,14 @@ function appendPaymentDiagram(raw: unknown, winnerSeat?: number, drawArrows = fa
 }
 
 function positionPaymentArrows(diagram: HTMLElement): void {
-  const bounds = diagram.getBoundingClientRect()
+  const bounds = layoutRect(diagram)
   if (!bounds.width || !bounds.height) return
   for (const line of diagram.querySelectorAll<SVGLineElement>('.result-arrow')) {
     const from = diagram.querySelector<HTMLElement>(`.result-seat[data-seat="${line.dataset.from}"]`)
     const to = diagram.querySelector<HTMLElement>(`.result-seat[data-seat="${line.dataset.to}"]`)
     if (!from || !to) continue
-    const a = from.getBoundingClientRect()
-    const b = to.getBoundingClientRect()
+    const a = layoutRect(from)
+    const b = layoutRect(to)
     const ax = a.left + a.width / 2 - bounds.left
     const ay = a.top + a.height / 2 - bounds.top
     const bx = b.left + b.width / 2 - bounds.left
@@ -1606,6 +1603,7 @@ function actionLabel(action: string): string {
 
 function render(): void {
   renderBoard()
+  syncTable()
   renderControls()
 }
 
@@ -1615,7 +1613,7 @@ function profileValue(value: number): string {
 
 function displayFanName(fan: { name_c?: unknown; name_e?: unknown }): string {
   const traditional = String(fan.name_c ?? '')
-  if (getLocale() === 'en') return String(fan.name_e ?? traditional)
+  if (getLocale() === 'en') return quadTerminology(String(fan.name_e ?? traditional))
   if (getLocale() === 'zh-Hans') {
     return Array.from(traditional, (character) => simplifiedFanCharacters[character] ?? character).join('')
   }
@@ -2011,7 +2009,7 @@ function fanPlayerPercent(playerCount: number): string {
 
 function displayFanDescription(fan: FanEntry): string {
   const text = getLocale() === 'en'
-    ? (fan.desc_e || fan.desc_c || '')
+    ? quadTerminology(fan.desc_e || fan.desc_c || '')
     : (fan.desc_c || fan.desc_e || '')
   if (getLocale() !== 'zh-Hans') return text
   return Array.from(text, (character) => simplifiedFanCharacters[character] ?? character).join('')
@@ -2509,3 +2507,5 @@ emailForm.onsubmit = event => {
   void submitEmailAction(false)
 }
 
+
+initCommunity()

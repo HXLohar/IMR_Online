@@ -183,6 +183,8 @@ def init_db() -> None:
         if not conn.execute("SELECT 1 FROM data_migrations WHERE id='profile_hand_stats_v1'").fetchone():
             _backfill_profile_hand_stats(conn)
             conn.execute("INSERT INTO data_migrations VALUES ('profile_hand_stats_v1')")
+        from leaderboard import initialize
+        initialize(conn)
 
 
 def award_win(match_id: str, hand_no: int, user_id: int, winner: dict,
@@ -508,6 +510,8 @@ def save_match(match_id: str, mode: str, length: int, replay: list[dict], result
               rating_changes[p['user_id']]['after_tenths'] if p['user_id'] in rating_changes else None)
              for p in players],
         )
+        from leaderboard import record
+        record(conn, match_id, mode, replay, players, now)
         if mode in REAL_MODES:
             for p in players:
                 user_id = p.get('user_id')
@@ -641,3 +645,9 @@ def fan_catalog_stats(user_id: int, fan_levels: dict[int, int]) -> dict:
             for level, fans in level_fans.items()
         },
     }
+
+
+def winning_hands_leaderboard(page: int = 1, ranked_only: bool = False, exclude_overtime: bool = False) -> dict:
+    from leaderboard import query
+    with _connect() as conn:
+        return query(conn, page, ranked_only, exclude_overtime)

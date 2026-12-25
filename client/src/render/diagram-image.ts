@@ -1,8 +1,9 @@
+import { layoutRect } from '../viewport'
 export async function exportDiagram(diagram: HTMLElement): Promise<void> {
   await Promise.all(Array.from(diagram.querySelectorAll('img'), img => img.decode()))
   await document.fonts.ready
   const canvas = document.createElement('canvas')
-  const bounds = diagram.getBoundingClientRect()
+  const bounds = layoutRect(diagram)
   const scale = Math.min(2, 8192 / Math.max(bounds.width, bounds.height))
   canvas.width = Math.ceil(bounds.width * scale)
   canvas.height = Math.ceil(bounds.height * scale)
@@ -12,7 +13,7 @@ export async function exportDiagram(diagram: HTMLElement): Promise<void> {
   ctx.translate(-bounds.left, -bounds.top)
 
   function paintBox(element: HTMLElement, context: CanvasRenderingContext2D): void {
-    const { x, y, width, height } = element.getBoundingClientRect()
+    const { x, y, width, height } = layoutRect(element)
     const style = getComputedStyle(element)
     context.beginPath()
     context.roundRect(x, y, width, height, parseFloat(style.borderTopLeftRadius) || 0)
@@ -27,7 +28,7 @@ export async function exportDiagram(diagram: HTMLElement): Promise<void> {
   }
 
   function paintText(element: HTMLElement, context: CanvasRenderingContext2D): void {
-    const { x, y, width, height } = element.getBoundingClientRect()
+    const { x, y, width, height } = layoutRect(element)
     const style = getComputedStyle(element)
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
     context.fillStyle = style.color
@@ -41,7 +42,7 @@ export async function exportDiagram(diagram: HTMLElement): Promise<void> {
       draw()
       return
     }
-    const rect = element.getBoundingClientRect()
+    const rect = layoutRect(element)
     const x = rect.left + rect.width / 2
     const y = rect.top + rect.height / 2
     context.save()
@@ -58,7 +59,7 @@ export async function exportDiagram(diagram: HTMLElement): Promise<void> {
       const tile = img.parentElement!
       withRotation(context, tile, rotation, () => {
         if (tile.classList.contains('latest-discard')) paintBox(tile, context)
-        const { x, y, width, height } = img.getBoundingClientRect()
+        const { x, y, width, height } = layoutRect(img)
         context.drawImage(img, x, y, width, height)
       })
     })
