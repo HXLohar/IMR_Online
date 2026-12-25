@@ -100,3 +100,9 @@ html:not([data-mobile=true]) .game-mode.table-3d #opp-top { top:12px; left:calc(
 .flat-scoreboard .edge-1 { right:0; writing-mode:vertical-rl; }
 .flat-scoreboard .edge-2 { top:2px; }
 .flat-scoreboard .edge-3 { left:0; writing-mode:vertical-rl; }
+#app.game-mode.table-3d #hand-area .tile.selected,
+#app.game-mode.table-3d #hand-area .tile.default-selected {
+  outline:3px solid #111;
+  outline-offset:1px;
+  box-shadow:0 4px 0 #aaa98a,0 0 0 1px #111,2px 7px 8px #0006;
+}

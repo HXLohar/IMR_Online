@@ -46,6 +46,7 @@ try {
     selectedIndex++
     await page.locator('#hand-area .tile').nth(selectedIndex).click()
     assert(await page.locator('#hand-area .tile').nth(selectedIndex).evaluate(e => e.classList.contains('selected')))
+    assert.equal(await page.locator('#hand-area .tile').nth(selectedIndex).evaluate(e=>getComputedStyle(e).outlineColor),'rgb(17, 17, 17)')
   }
   assert(await page.evaluate(async () => {
     const { store } = await import('/src/state/store.ts')
