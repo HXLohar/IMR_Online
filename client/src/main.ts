@@ -156,6 +156,10 @@ function showScreen(screen: 'auth' | 'lobby' | 'room' | 'game'): void {
 }
 
 function showAuth(mode: AuthMode, pushHistory = true): void {
+  if (mode !== authMode) {
+    quizGeneration++
+    quiz.close()
+  }
   authMode = mode
   ui('auth-email-field').hidden = mode !== 'register'
   ;(ui('auth-email') as HTMLInputElement).disabled = mode !== 'register'
@@ -189,6 +193,10 @@ async function api(path: string, options: RequestInit = {}): Promise<any> {
 
 function formatApiError(detail: unknown): string {
   const messages: Record<string, TranslationKey> = {
+    'Challenge rate limit': 'quiz.limit',
+    'Challenge unavailable': 'quiz.unavailable',
+    'Incorrect waits': 'quiz.wrong',
+    'Challenge expired': 'quiz.expired',
     'Username already exists': 'error.usernameExists',
     'Invalid username or password': 'error.invalidCredentials',
     'Login required': 'error.loginRequired',
@@ -2255,34 +2263,93 @@ ui('auth-switch').addEventListener('click', () => {
   showAuth(authMode === 'login' ? 'register' : 'login')
 })
 window.addEventListener('hashchange', () => showAuth(location.hash === '#register' ? 'register' : 'login', false))
+const quiz = ui('registration-quiz') as HTMLDialogElement
+const quizContinue = ui('quiz-continue') as HTMLButtonElement
+const quizBack = ui('quiz-back') as HTMLButtonElement
+const authSubmit = ui('auth-submit') as HTMLButtonElement
+const selectedWaits = new Set<string>()
+let challengeId = ''
+let quizGeneration = 0
 showAuth(authMode, false)
 
-async function signIn(path: string): Promise<void> {
-  const form = ui('login-form') as HTMLFormElement
-  if (!form.reportValidity()) return
+function authFailure(error: unknown): void {
+  quiz.close()
+  authErrorDetail = error instanceof ApiError ? error.detail : undefined
+  ui('auth-error').textContent = error instanceof Error ? error.message : t('error.loginFailed')
+}
+
+async function askRegistrationQuestion(feedback = ''): Promise<void> {
+  const generation = ++quizGeneration
+  authSubmit.disabled = true
+  quizContinue.disabled = true
+  ui('auth-error').textContent = ''
+  authErrorDetail = undefined
+  try {
+    const question: { challenge_id: string; hand: string[]; choices: string[] } =
+      await api('/api/auth/registration-question', { method: 'POST' })
+    if (generation !== quizGeneration) return
+    challengeId = question.challenge_id
+    selectedWaits.clear()
+    ui('quiz-hand').replaceChildren(...question.hand.map(tile => makeTile(tile)))
+    ui('quiz-choices').replaceChildren(...question.choices.map(tile => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('aria-pressed', 'false')
+      button.appendChild(makeTile(tile))
+      button.addEventListener('click', () => {
+        if (selectedWaits.has(tile)) selectedWaits.delete(tile)
+        else selectedWaits.add(tile)
+        button.setAttribute('aria-pressed', String(selectedWaits.has(tile)))
+        quizContinue.disabled = selectedWaits.size < 2 || selectedWaits.size > 3
+      })
+      return button
+    }))
+    if (!quiz.open) quiz.showModal()
+    ui('quiz-error').textContent = feedback
+    ui('quiz-choices').querySelector('button')?.focus()
+  } catch (error) {
+    if (generation === quizGeneration) authFailure(error)
+  } finally {
+    authSubmit.disabled = false
+  }
+}
+
+async function signIn(register: boolean): Promise<void> {
   const username = (ui('auth-username') as HTMLInputElement).value
   const password = (ui('auth-password') as HTMLInputElement).value
   authErrorDetail = undefined
   ui('auth-error').textContent = ''
+  authSubmit.disabled = true
+  quizBack.disabled = quizContinue.disabled = true
+  const choices = ui('quiz-choices').querySelectorAll('button')
+  choices.forEach(button => { button.disabled = true })
   try {
     const email = (ui('auth-email') as HTMLInputElement).value.trim()
-    const result = await api(path, { method: 'POST', body: JSON.stringify({ username, password, ...(authMode === 'register' ? { email, language: getLocale() } : {}) }) })
+    const extra = register ? { email, language: getLocale(), challenge_id: challengeId, selected_tiles: [...selectedWaits] } : {}
+    const result = await api(register ? '/api/auth/register' : '/api/auth/login',
+      { method: 'POST', body: JSON.stringify({ username, password, ...extra }) })
+    quiz.close()
     activeUser = result.user
     clearAuthHash()
     connectLobby()
   } catch (error) {
-    if (error instanceof ApiError) {
-      authErrorDetail = error.detail
-      ui('auth-error').textContent = error.message
-    } else {
-      ui('auth-error').textContent = error instanceof Error ? error.message : t('error.loginFailed')
-    }
+    if (register && quiz.open && error instanceof ApiError &&
+        (error.detail === 'Incorrect waits' || error.detail === 'Challenge expired')) {
+      await askRegistrationQuestion(error.message)
+    } else authFailure(error)
+  } finally {
+    authSubmit.disabled = quizBack.disabled = false
   }
 }
 
+quizBack.addEventListener('click', () => quiz.close())
+quiz.addEventListener('cancel', event => { if (quizBack.disabled) event.preventDefault() })
+quizContinue.addEventListener('click', () => { void signIn(true) })
 ui('login-form').addEventListener('submit', (event) => {
   event.preventDefault()
-  void signIn(authMode === 'register' ? '/api/auth/register' : '/api/auth/login')
+  if (authSubmit.disabled || quiz.open) return
+  if (authMode === 'register') void askRegistrationQuestion()
+  else void signIn(false)
 })
 ui('logout-btn').addEventListener('click', async () => {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => undefined)

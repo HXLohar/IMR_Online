@@ -19,6 +19,7 @@ from db import (achievements, authenticate, claim_achievement, create_session, c
                 delete_session, fan_catalog_stats, init_db, profile, replay_for_user, replays_for_user,
                 user_from_session)
 from multiplayer import Lobby
+from game import registration
 from progression import ACHIEVEMENT_REWARDS, fan_level
 from scoring.fan import load_fans_from_csv
 from scoring.parsing import parse_hand
@@ -60,6 +61,8 @@ class Credentials(BaseModel):
 
 
 class Registration(Credentials):
+    challenge_id: str = Field(min_length=32, max_length=32)
+    selected_tiles: list[str] = Field(min_length=1, max_length=8)
     email: str | None = Field(default=None,max_length=254)
     language: email_accounts.Language = 'en'
 
@@ -94,8 +97,17 @@ async def get_fairness():
     return JSONResponse(public_keys(), headers={'Cache-Control': 'no-store'})
 
 
+@app.post('/api/auth/registration-question')
+def registration_question(request: Request):
+    from fastapi.responses import JSONResponse
+    data = registration.issue(request.client.host if request.client else 'unknown')
+    return JSONResponse(data, headers={'Cache-Control': 'no-store'})
+
+
 @app.post('/api/auth/register')
-async def register(body: Registration):
+def register(body: Registration, request: Request):
+    registration.verify(request.client.host if request.client else 'unknown',
+                        body.challenge_id, body.selected_tiles)
     email = email_accounts.normalize_email(body.email) if body.email and body.email.strip() else None
     try:
         user = create_user(body.username, body.password, email, body.language)

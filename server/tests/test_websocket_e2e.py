@@ -1,5 +1,6 @@
 from contextlib import ExitStack
 
+from tests.registration import answer_question
 import db
 import app as app_module
 from fastapi.testclient import TestClient
@@ -20,7 +21,7 @@ def test_four_websocket_players_start_a_match(tmp_path, monkeypatch):
         clients = [client] * 4
         sockets = []
         for index, client in enumerate(clients):
-            registered = client.post('/api/auth/register', json={
+            registered = client.post('/api/auth/register', json={**answer_question(client),
                 'username': f'ws_user_{index}',
                 'password': 'long enough password',
             })

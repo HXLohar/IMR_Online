@@ -1,5 +1,6 @@
 import asyncio
 
+from tests.registration import answer_question
 import db
 import pytest
 from pydantic import ValidationError
@@ -96,7 +97,7 @@ def test_http_auth_round_trip(tmp_path, monkeypatch):
         assert client.get('/').status_code == 200
         assert client.get('/auth-hero.png').status_code == 200
         assert client.get('/lobby-bg.png').status_code == 200
-        registered = client.post('/api/auth/register', json={'username': 'web_user', 'password': 'long enough password'})
+        registered = client.post('/api/auth/register', json={**answer_question(client),'username': 'web_user', 'password': 'long enough password'})
         assert registered.status_code == 200
         assert client.get('/api/me').status_code == 200
         assert client.post('/api/auth/login', json={'username': 'web_user', 'password': 'bad password'}).status_code == 401

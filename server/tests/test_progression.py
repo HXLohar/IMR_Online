@@ -2,6 +2,7 @@ import asyncio
 import sqlite3
 from datetime import datetime
 
+from tests.registration import answer_question
 import db
 from game.fsm import GameState
 from game.player_state import PlayerState
@@ -166,7 +167,7 @@ def test_catalog_and_claim_http_routes(tmp_path, monkeypatch):
     monkeypatch.setattr(db, 'DB_PATH', tmp_path / 'api.sqlite3')
     with TestClient(app) as client:
         assert client.get('/api/fans').status_code == 401
-        user = client.post('/api/auth/register', json={
+        user = client.post('/api/auth/register', json={**answer_question(client),
             'username': 'catalog_user', 'password': 'long enough password',
         }).json()['user']
         fans = client.get('/api/fans').json()['fans']

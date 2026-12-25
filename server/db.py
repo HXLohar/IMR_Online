@@ -44,6 +44,14 @@ def init_db() -> None:
             total_exp INTEGER NOT NULL DEFAULT 0,
             rating_tenths INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS registration_questions (
+            token TEXT PRIMARY KEY,
+            ip TEXT NOT NULL,
+            issued REAL NOT NULL,
+            answer TEXT
+        );
+        CREATE INDEX IF NOT EXISTS registration_ip ON registration_questions(ip);
+        CREATE INDEX IF NOT EXISTS registration_issued ON registration_questions(issued);
         CREATE TABLE IF NOT EXISTS sessions (
             token_hash TEXT PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
